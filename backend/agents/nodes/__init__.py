@@ -1,23 +1,15 @@
-"""Agent nodes — stub implementations for graph compilation testing."""
+"""Agent nodes package."""
 
-from backend.graph.state import PipelineState
+from backend.agents.nodes.planner import planner_node
+from backend.agents.nodes.database import database_node
+from backend.agents.nodes.backend import backend_node
+from backend.agents.nodes.frontend import frontend_node
+from backend.agents.nodes.qa import qa_node
 
-
-def planner_node(state: PipelineState) -> dict:
-    return {"agent_status": {"planner": "pending"}}
-
-
-def database_node(state: PipelineState) -> dict:
-    return {"agent_status": {"database": "pending"}}
-
-
-def backend_node(state: PipelineState) -> dict:
-    return {"agent_status": {"backend": "pending"}}
-
-
-def frontend_node(state: PipelineState) -> dict:
-    return {"agent_status": {"frontend": "pending"}}
-
-
-def qa_node(state: PipelineState) -> dict:
-    return {"agent_status": {"qa": "pending"}}
+__all__ = [
+    "planner_node",
+    "database_node",
+    "backend_node",
+    "frontend_node",
+    "qa_node",
+]
