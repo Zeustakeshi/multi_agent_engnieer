@@ -33,9 +33,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 3. Frontend, Backend, Database agent lần lượt sinh ra pages/components, API routes/server logic, và schema/data access khớp với kế hoạch của Planner (CORE-02, CORE-03, CORE-04)
 4. Website Next.js sinh ra được build và chạy trong sandbox đám mây (vd E2B), QA agent kiểm tra và báo cáo pass/fail, và người dùng preview được kết quả ngay trên Web UI (CORE-05, CORE-06, EXEC-01, EXEC-02, UI-03)
 5. Có thể thêm một agent mới vào Registry chỉ bằng cách thêm entry Agent Card, không cần sửa code lõi của Registry/Routing/Execution (ARCH-04)
-   **Plans**: 1 plan
+   **Plans**: 1/1 plans executed
    **Plan list**:
-   - [ ] 01-01-PLAN.md — End-to-end scaffold: 5-agent LangGraph pipeline, FastAPI + SSE, React Web UI, E2B sandbox client
+
+   - [x] 01-01-PLAN.md — End-to-end scaffold: 5-agent LangGraph pipeline, FastAPI + SSE, React Web UI, E2B sandbox client
    **UI hint**: yes
 
 ### Phase 2: Agent Card Schema & Custom Agent Replacement
@@ -88,7 +89,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase                                                                                | Plans Complete | Status      | Completed |
 | ------------------------------------------------------------------------------------ | -------------- | ----------- | --------- |
-| 1. Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution | 1/1            | Planned     | -         |
+| 1. Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution | 1/1 | In Progress|  |
 | 2. Agent Card Schema & Custom Agent Replacement                                      | 0/TBD          | Not started | -         |
 | 3. Export/Import & Validation Gate                                                   | 0/TBD          | Not started | -         |
 | 4. Research Experiment Harness & Benchmark                                           | 0/TBD          | Not started | -         |
