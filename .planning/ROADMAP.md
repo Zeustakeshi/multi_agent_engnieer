@@ -13,7 +13,7 @@ Bốn phase đưa dự án từ con số 0 tới một hệ thống chứng minh
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution** - Người dùng gửi yêu cầu qua Web UI và nhận về một website Next.js full-stack chạy được thật, đã qua QA trong sandbox đám mây
+- [x] **Phase 1: Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution** - Người dùng gửi yêu cầu qua Web UI và nhận về một website Next.js full-stack chạy được thật, đã qua QA trong sandbox đám mây (completed 2026-09-08)
 - [ ] **Phase 2: Agent Card Schema & Custom Agent Replacement** - Người dùng viết một Agent Card tùy chỉnh thay thế 1 trong 5 agent mặc định mà không sửa code điều phối lõi
 - [ ] **Phase 3: Export/Import & Validation Gate** - Người dùng export Agent Card ra file di động, import vào hệ thống khác, qua một lớp validate + test case tối thiểu trước khi được chạy thật
 - [ ] **Phase 4: Research Experiment Harness & Benchmark** - Bộ thực nghiệm đo lường cả 3 câu hỏi nghiên cứu và so sánh baseline vs cơ chế custom
@@ -89,7 +89,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 
 | Phase                                                                                | Plans Complete | Status      | Completed |
 | ------------------------------------------------------------------------------------ | -------------- | ----------- | --------- |
-| 1. Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution | 1/1 | In Progress|  |
+| 1. Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution | 1/1 | Complete    | 2026-09-08 |
 | 2. Agent Card Schema & Custom Agent Replacement                                      | 0/TBD          | Not started | -         |
 | 3. Export/Import & Validation Gate                                                   | 0/TBD          | Not started | -         |
 | 4. Research Experiment Harness & Benchmark                                           | 0/TBD          | Not started | -         |
