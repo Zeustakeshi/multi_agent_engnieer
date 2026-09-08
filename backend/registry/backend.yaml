@@ -1,0 +1,12 @@
+role: backend
+prompt: ../prompts/backend.txt
+input_schema:
+  request:
+    type: string
+  plan:
+    type: object
+  schema:
+    type: object
+output_schema:
+  files:
+    type: object

@@ -1,0 +1,14 @@
+role: qa
+prompt: ../prompts/qa.txt
+input_schema:
+  files:
+    type: object
+output_schema:
+  build_success:
+    type: boolean
+  screenshot_path:
+    type: string
+    nullable: true
+  error:
+    type: string
+    nullable: true

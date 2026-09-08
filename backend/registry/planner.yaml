@@ -1,0 +1,10 @@
+role: planner
+prompt: ../prompts/planner.txt
+input_schema:
+  request:
+    type: string
+    description: User's website request
+output_schema:
+  plan:
+    type: object
+    description: Decomposed plan with pages, endpoints, and schema

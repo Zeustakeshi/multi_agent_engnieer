@@ -1,0 +1,12 @@
+role: database
+prompt: ../prompts/database.txt
+input_schema:
+  request:
+    type: string
+  plan:
+    type: object
+output_schema:
+  schema:
+    type: object
+  files:
+    type: object

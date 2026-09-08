@@ -1,0 +1,10 @@
+role: frontend
+prompt: ../prompts/frontend.txt
+input_schema:
+  request:
+    type: string
+  plan:
+    type: object
+output_schema:
+  files:
+    type: object
