@@ -59,19 +59,20 @@ Kiến trúc điều phối 3 tầng phải cho phép tích hợp một agent t�
 
 ## Key Decisions
 
-| Decision | Rationale | Outcome |
-|----------|-----------|---------|
-| Kiến trúc điều phối 3 tầng (Registry + Routing + Execution) xây bằng LangGraph (Python) | LangGraph có tài liệu/ví dụ trưởng thành cho multi-agent orchestration, kiểm soát state graph rõ ràng — phù hợp để chứng minh luận điểm kiến trúc trong paper | — Pending |
-| LLM cho các agent: OpenAI API | Lựa chọn của người thực hiện đề tài | — Pending |
-| Môi trường thực thi website sinh ra: sandbox đám mây (E2B hoặc tương đương) thay vì tự dựng container | Tận dụng hạ tầng có sẵn để build/run/kiểm tra thay vì tự viết, tiết kiệm thời gian trong scope 2-3 tháng | — Pending |
-| Giao diện người dùng: Web UI | Cho phép nhập yêu cầu, theo dõi tiến trình agent, xem preview — phù hợp để demo/minh họa trong paper | — Pending |
-| Không xây marketplace/tài khoản/thanh toán | Không cần thiết để trả lời 3 câu hỏi nghiên cứu; chỉ cần chứng minh cơ chế export/import hoạt động ở mức file | — Pending |
+| Decision                                                                                              | Rationale                                                                                                                                                     | Outcome   |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Kiến trúc điều phối 3 tầng (Registry + Routing + Execution) xây bằng LangGraph (Python)               | LangGraph có tài liệu/ví dụ trưởng thành cho multi-agent orchestration, kiểm soát state graph rõ ràng — phù hợp để chứng minh luận điểm kiến trúc trong paper | — Pending |
+| LLM cho các agent: OpenAI API                                                                         | Lựa chọn của người thực hiện đề tài                                                                                                                           | — Pending |
+| Môi trường thực thi website sinh ra: sandbox đám mây (E2B hoặc tương đương) thay vì tự dựng container | Tận dụng hạ tầng có sẵn để build/run/kiểm tra thay vì tự viết, tiết kiệm thời gian trong scope 2-3 tháng                                                      | — Pending |
+| Giao diện người dùng: Web UI                                                                          | Cho phép nhập yêu cầu, theo dõi tiến trình agent, xem preview — phù hợp để demo/minh họa trong paper                                                          | — Pending |
+| Không xây marketplace/tài khoản/thanh toán                                                            | Không cần thiết để trả lời 3 câu hỏi nghiên cứu; chỉ cần chứng minh cơ chế export/import hoạt động ở mức file                                                 | — Pending |
 
 ## Evolution
 
 This document evolves at phase transitions and milestone boundaries.
 
 **After each phase transition** (via `/gsd-transition`):
+
 1. Requirements invalidated? → Move to Out of Scope with reason
 2. Requirements validated? → Move to Validated with phase reference
 3. New requirements emerged? → Add to Active
@@ -79,10 +80,12 @@ This document evolves at phase transitions and milestone boundaries.
 5. "What This Is" still accurate? → Update if drifted
 
 **After each milestone** (via `/gsd-complete-milestone`):
+
 1. Full review of all sections
 2. Core Value check — still the right priority?
 3. Audit Out of Scope — reasons still valid?
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-08 after initialization*
+
+_Last updated: 2026-08-08 after initialization_

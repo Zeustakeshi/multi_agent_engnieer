@@ -7,19 +7,19 @@
 
 ### Core Pipeline (CORE)
 
-- [ ] **CORE-01**: Planner agent phân rã yêu cầu website của người dùng thành kế hoạch thực thi bao gồm task cho frontend, backend, database, QA
-- [ ] **CORE-02**: Frontend/UI agent sinh pages/components Next.js khớp với kế hoạch
-- [ ] **CORE-03**: Backend/API agent sinh API routes/server logic Next.js khớp với kế hoạch
-- [ ] **CORE-04**: Database agent sinh schema và data access code khớp với kế hoạch
-- [ ] **CORE-05**: QA agent kiểm tra website đã sinh (build thành công, kiểm tra chức năng) và báo cáo pass/fail
-- [ ] **CORE-06**: Pipeline end-to-end tạo ra một website Next.js full-stack chạy được từ một yêu cầu duy nhất của người dùng
+- [x] **CORE-01**: Planner agent phân rã yêu cầu website của người dùng thành kế hoạch thực thi bao gồm task cho frontend, backend, database, QA
+- [x] **CORE-02**: Frontend/UI agent sinh pages/components Next.js khớp với kế hoạch
+- [x] **CORE-03**: Backend/API agent sinh API routes/server logic Next.js khớp với kế hoạch
+- [x] **CORE-04**: Database agent sinh schema và data access code khớp với kế hoạch
+- [x] **CORE-05**: QA agent kiểm tra website đã sinh (build thành công, kiểm tra chức năng) và báo cáo pass/fail
+- [x] **CORE-06**: Pipeline end-to-end tạo ra một website Next.js full-stack chạy được từ một yêu cầu duy nhất của người dùng
 
 ### Kiến trúc điều phối 3 tầng (ARCH)
 
-- [ ] **ARCH-01**: Tầng Registry lưu danh sách agent khả dụng (mặc định + tùy chỉnh) cùng metadata Agent Card của chúng
-- [ ] **ARCH-02**: Tầng Routing định tuyến từng task đến agent đã đăng ký cho vai trò đó, không hardcode agent implementation nào được dùng
-- [ ] **ARCH-03**: Tầng Execution chạy agent đã được định tuyến và trả kết quả về cho orchestrator, dùng LangGraph state graph
-- [ ] **ARCH-04**: Thêm một agent mới vào Registry không yêu cầu sửa code lõi của Registry/Routing/Execution (chỉ cần thêm entry Agent Card)
+- [x] **ARCH-01**: Tầng Registry lưu danh sách agent khả dụng (mặc định + tùy chỉnh) cùng metadata Agent Card của chúng
+- [x] **ARCH-02**: Tầng Routing định tuyến từng task đến agent đã đăng ký cho vai trò đó, không hardcode agent implementation nào được dùng
+- [x] **ARCH-03**: Tầng Execution chạy agent đã được định tuyến và trả kết quả về cho orchestrator, dùng LangGraph state graph
+- [x] **ARCH-04**: Thêm một agent mới vào Registry không yêu cầu sửa code lõi của Registry/Routing/Execution (chỉ cần thêm entry Agent Card)
 
 ### Agent Card & Custom Agent (AGENTCARD)
 
@@ -40,14 +40,14 @@
 
 ### Web UI (UI)
 
-- [ ] **UI-01**: Người dùng có thể gửi yêu cầu tạo website qua Web UI
-- [ ] **UI-02**: Người dùng có thể xem tiến trình của từng agent (Planner, Frontend, Backend, Database, QA) khi chạy
-- [ ] **UI-03**: Người dùng có thể preview website đã sinh ra ngay trên UI
+- [x] **UI-01**: Người dùng có thể gửi yêu cầu tạo website qua Web UI
+- [x] **UI-02**: Người dùng có thể xem tiến trình của từng agent (Planner, Frontend, Backend, Database, QA) khi chạy
+- [x] **UI-03**: Người dùng có thể preview website đã sinh ra ngay trên UI
 
 ### Môi trường thực thi (EXEC)
 
-- [ ] **EXEC-01**: Website Next.js sinh ra được build và chạy trong sandbox đám mây (vd E2B) để QA agent kiểm tra chức năng thực tế
-- [ ] **EXEC-02**: Kết quả kiểm tra của QA agent trên sandbox được dùng làm đầu vào cho điểm accuracy/appearance trong thực nghiệm
+- [x] **EXEC-01**: Website Next.js sinh ra được build và chạy trong sandbox đám mây (vd E2B) để QA agent kiểm tra chức năng thực tế
+- [x] **EXEC-02**: Kết quả kiểm tra của QA agent trên sandbox được dùng làm đầu vào cho điểm accuracy/appearance trong thực nghiệm
 
 ### Thực nghiệm & Benchmark (EVAL)
 
@@ -78,16 +78,16 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| CORE-01 | Phase 1 | Pending |
-| CORE-02 | Phase 1 | Pending |
-| CORE-03 | Phase 1 | Pending |
-| CORE-04 | Phase 1 | Pending |
-| CORE-05 | Phase 1 | Pending |
-| CORE-06 | Phase 1 | Pending |
-| ARCH-01 | Phase 1 | Pending |
-| ARCH-02 | Phase 1 | Pending |
-| ARCH-03 | Phase 1 | Pending |
-| ARCH-04 | Phase 1 | Pending |
+| CORE-01 | Phase 1 | Complete |
+| CORE-02 | Phase 1 | Complete |
+| CORE-03 | Phase 1 | Complete |
+| CORE-04 | Phase 1 | Complete |
+| CORE-05 | Phase 1 | Complete |
+| CORE-06 | Phase 1 | Complete |
+| ARCH-01 | Phase 1 | Complete |
+| ARCH-02 | Phase 1 | Complete |
+| ARCH-03 | Phase 1 | Complete |
+| ARCH-04 | Phase 1 | Complete |
 | AGENTCARD-01 | Phase 2 | Pending |
 | AGENTCARD-02 | Phase 2 | Pending |
 | AGENTCARD-03 | Phase 2 | Pending |
@@ -96,11 +96,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | VALIDATE-01 | Phase 3 | Pending |
 | VALIDATE-02 | Phase 3 | Pending |
 | VALIDATE-03 | Phase 3 | Pending |
-| UI-01 | Phase 1 | Pending |
-| UI-02 | Phase 1 | Pending |
-| UI-03 | Phase 1 | Pending |
-| EXEC-01 | Phase 1 | Pending |
-| EXEC-02 | Phase 1 | Pending |
+| UI-01 | Phase 1 | Complete |
+| UI-02 | Phase 1 | Complete |
+| UI-03 | Phase 1 | Complete |
+| EXEC-01 | Phase 1 | Complete |
+| EXEC-02 | Phase 1 | Complete |
 | EVAL-01 | Phase 4 | Pending |
 | EVAL-02 | Phase 4 | Pending |
 | EVAL-03 | Phase 4 | Pending |
@@ -109,6 +109,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | EVAL-06 | Phase 4 | Pending |
 
 **Coverage:**
+
 - v1 requirements: 29 total
 - Mapped to phases: 29 (Phase 1: 15, Phase 2: 3, Phase 3: 5, Phase 4: 6)
 - Unmapped: 0 ✓

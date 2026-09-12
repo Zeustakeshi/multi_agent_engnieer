@@ -1,45 +1,50 @@
-import { useState } from 'react'
-import RequestForm from './components/RequestForm'
-import AgentTracker from './components/AgentTracker'
-import PlanReview from './components/PlanReview'
-import Preview from './components/Preview'
-import { useSSE } from './hooks/useSSE'
+import { useState } from "react";
+import RequestForm from "./components/RequestForm";
+import AgentTracker from "./components/AgentTracker";
+import PlanReview from "./components/PlanReview";
+import Preview from "./components/Preview";
+import { useSSE } from "./hooks/useSSE";
 
 export interface PipelineEvent {
-  agent?: string
-  status: string
-  plan?: Plan
-  files?: Record<string, string>
-  qa_result?: QAResult
-  error?: string
-  awaiting_review?: boolean
-  run_id?: string
+  agent?: string;
+  status: string;
+  plan?: Plan;
+  files?: Record<string, string>;
+  qa_result?: QAResult;
+  error?: string;
+  awaiting_review?: boolean;
+  run_id?: string;
 }
 
 export interface Plan {
-  pages?: Array<{ name: string; route: string; components?: string[] }>
-  endpoints?: Array<{ path: string; method: string; purpose?: string }>
-  schema?: { tables?: Array<{ name: string; columns?: Array<{ name: string; type: string }> }> }
+  pages?: Array<{ name: string; route: string; components?: string[] }>;
+  endpoints?: Array<{ path: string; method: string; purpose?: string }>;
+  schema?: {
+    tables?: Array<{
+      name: string;
+      columns?: Array<{ name: string; type: string }>;
+    }>;
+  };
 }
 
 export interface QAResult {
-  build_success?: boolean
-  screenshot_path?: string
-  build_output?: string
-  error?: string
+  build_success?: boolean;
+  screenshot_path?: string;
+  build_output?: string;
+  error?: string;
 }
 
 export default function App() {
-  const [runId, setRunId] = useState<string | null>(null)
-  const [events, setEvents] = useState<PipelineEvent>({ status: 'idle' })
-  const [modifications, setModifications] = useState('')
+  const [runId, setRunId] = useState<string | null>(null);
+  const [events, setEvents] = useState<PipelineEvent>({ status: "idle" });
+  const [modifications, setModifications] = useState("");
 
-  const agentOrder = ['planner', 'database', 'backend', 'frontend', 'qa']
+  const agentOrder = ["planner", "database", "backend", "frontend", "qa"];
 
   // Connect SSE when runId is set
   useSSE(runId, (event) => {
-    setEvents(prev => ({ ...prev, ...event }))
-  })
+    setEvents((prev) => ({ ...prev, ...event }));
+  });
 
   return (
     <div className="min-h-screen bg-white text-zinc-900">
@@ -69,7 +74,7 @@ export default function App() {
               modifications={modifications}
               onModificationsChange={setModifications}
               onApproved={() => {
-                setEvents({ ...events, awaiting_review: false })
+                setEvents({ ...events, awaiting_review: false });
               }}
             />
           )}
@@ -77,5 +82,5 @@ export default function App() {
         </div>
       </div>
     </div>
-  )
+  );
 }

@@ -1,101 +1,99 @@
-import { Check, X, Clock, Loader2, Circle } from 'lucide-react'
-import type { PipelineEvent } from '../App'
+import { Check, X, Clock, Loader2, Circle } from "lucide-react";
+import type { PipelineEvent } from "../App";
 
 interface Props {
-  agents: string[]
-  currentEvent: PipelineEvent
+  agents: string[];
+  currentEvent: PipelineEvent;
 }
 
 function AgentStep({
   name,
   status,
 }: {
-  name: string
-  status: 'pending' | 'running' | 'passed' | 'failed' | 'awaiting_review' | 'skipped'
+  name: string;
+  status:
+    "pending" | "running" | "passed" | "failed" | "awaiting_review" | "skipped";
 }) {
   const labels: Record<string, string> = {
-    planner: 'Planner',
-    database: 'Database',
-    backend: 'Backend',
-    frontend: 'Frontend',
-    qa: 'QA',
-  }
+    planner: "Planner",
+    database: "Database",
+    backend: "Backend",
+    frontend: "Frontend",
+    qa: "QA",
+  };
 
   return (
     <div className="flex items-center gap-3 py-2">
       {/* Status icon */}
       <div className="w-6 h-6 flex items-center justify-center">
-        {status === 'pending' && (
-          <Circle className="w-5 h-5 text-zinc-300" />
-        )}
-        {status === 'running' && (
+        {status === "pending" && <Circle className="w-5 h-5 text-zinc-300" />}
+        {status === "running" && (
           <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
         )}
-        {status === 'passed' && (
-          <Check className="w-5 h-5 text-green-600" />
-        )}
-        {status === 'failed' && (
-          <X className="w-5 h-5 text-red-600" />
-        )}
-        {status === 'awaiting_review' && (
+        {status === "passed" && <Check className="w-5 h-5 text-green-600" />}
+        {status === "failed" && <X className="w-5 h-5 text-red-600" />}
+        {status === "awaiting_review" && (
           <Clock className="w-5 h-5 text-amber-500" />
         )}
-        {status === 'skipped' && (
-          <Circle className="w-5 h-5 text-zinc-400" />
-        )}
+        {status === "skipped" && <Circle className="w-5 h-5 text-zinc-400" />}
       </div>
 
       {/* Label and status text */}
       <div className="flex-1">
-        <span className={`text-sm font-medium ${
-          status === 'pending' ? 'text-zinc-400' :
-          status === 'failed' ? 'text-red-600' :
-          status === 'awaiting_review' ? 'text-amber-600' :
-          'text-zinc-900'
-        }`}>
+        <span
+          className={`text-sm font-medium ${
+            status === "pending"
+              ? "text-zinc-400"
+              : status === "failed"
+                ? "text-red-600"
+                : status === "awaiting_review"
+                  ? "text-amber-600"
+                  : "text-zinc-900"
+          }`}
+        >
           {labels[name] || name}
         </span>
         <span className="text-xs text-zinc-400 ml-2">
-          {status === 'pending' && 'Pending'}
-          {status === 'running' && 'Running…'}
-          {status === 'passed' && 'Passed'}
-          {status === 'failed' && 'Failed'}
-          {status === 'awaiting_review' && 'Awaiting Review'}
-          {status === 'skipped' && 'Skipped'}
+          {status === "pending" && "Pending"}
+          {status === "running" && "Running…"}
+          {status === "passed" && "Passed"}
+          {status === "failed" && "Failed"}
+          {status === "awaiting_review" && "Awaiting Review"}
+          {status === "skipped" && "Skipped"}
         </span>
       </div>
     </div>
-  )
+  );
 }
 
 function getAgentStatus(
   agent: string,
-  event: PipelineEvent
-): 'pending' | 'running' | 'passed' | 'failed' | 'awaiting_review' | 'skipped' {
-  if (event.status === 'failed' && agent !== event.agent) return 'skipped'
-  if (event.status === 'cancelled') return 'skipped'
-  if (event.status === 'completed') return 'passed'
+  event: PipelineEvent,
+): "pending" | "running" | "passed" | "failed" | "awaiting_review" | "skipped" {
+  if (event.status === "failed" && agent !== event.agent) return "skipped";
+  if (event.status === "cancelled") return "skipped";
+  if (event.status === "completed") return "passed";
 
-  const agentOrder = ['planner', 'database', 'backend', 'frontend', 'qa']
-  const idx = agentOrder.indexOf(agent)
+  const agentOrder = ["planner", "database", "backend", "frontend", "qa"];
+  const idx = agentOrder.indexOf(agent);
 
-  if (event.status === 'awaiting_review' && agent === 'planner') {
-    return 'awaiting_review'
+  if (event.status === "awaiting_review" && agent === "planner") {
+    return "awaiting_review";
   }
 
-  if (event.agent === agent && event.status === 'running') {
-    return 'running'
+  if (event.agent === agent && event.status === "running") {
+    return "running";
   }
 
   if (event.agent && agentOrder.indexOf(event.agent) > idx) {
-    return 'passed'
+    return "passed";
   }
 
-  if (event.agent === agent && event.status === 'completed') {
-    return 'passed'
+  if (event.agent === agent && event.status === "completed") {
+    return "passed";
   }
 
-  return 'pending'
+  return "pending";
 }
 
 export default function AgentTracker({ agents, currentEvent }: Props) {
@@ -104,7 +102,7 @@ export default function AgentTracker({ agents, currentEvent }: Props) {
       <h2 className="text-base font-semibold mb-4">Pipeline Progress</h2>
 
       <div className="space-y-1">
-        {agents.map(agent => (
+        {agents.map((agent) => (
           <AgentStep
             key={agent}
             name={agent}
@@ -120,5 +118,5 @@ export default function AgentTracker({ agents, currentEvent }: Props) {
         </div>
       )}
     </section>
-  )
+  );
 }

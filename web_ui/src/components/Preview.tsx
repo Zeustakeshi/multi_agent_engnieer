@@ -1,8 +1,8 @@
-import { ExternalLink, Loader2, AlertCircle } from 'lucide-react'
-import type { QAResult } from '../App'
+import { ExternalLink, Loader2, AlertCircle } from "lucide-react";
+import type { QAResult } from "../App";
 
 interface Props {
-  qaResult?: QAResult
+  qaResult?: QAResult;
 }
 
 export default function Preview({ qaResult }: Props) {
@@ -14,7 +14,7 @@ export default function Preview({ qaResult }: Props) {
           No preview yet — submit a request to generate a website
         </p>
       </section>
-    )
+    );
   }
 
   if (qaResult.error && !qaResult.build_success) {
@@ -31,7 +31,7 @@ export default function Preview({ qaResult }: Props) {
           </pre>
         )}
       </section>
-    )
+    );
   }
 
   if (qaResult.build_success) {
@@ -57,7 +57,7 @@ export default function Preview({ qaResult }: Props) {
           />
         </div>
       </section>
-    )
+    );
   }
 
   return (
@@ -67,5 +67,5 @@ export default function Preview({ qaResult }: Props) {
         <span className="text-sm">Building your website…</span>
       </div>
     </section>
-  )
+  );
 }

@@ -1,42 +1,42 @@
-import { useState } from 'react'
-import { SendHorizontal, Loader2 } from 'lucide-react'
+import { useState } from "react";
+import { SendHorizontal, Loader2 } from "lucide-react";
 
 interface Props {
-  onRunStarted: (runId: string) => void
+  onRunStarted: (runId: string) => void;
 }
 
 export default function RequestForm({ onRunStarted }: Props) {
-  const [request, setRequest] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [request, setRequest] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const canSubmit = request.trim().length >= 10 && !submitting
+  const canSubmit = request.trim().length >= 10 && !submitting;
 
   async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    if (!canSubmit) return
+    e.preventDefault();
+    if (!canSubmit) return;
 
-    setSubmitting(true)
-    setError(null)
+    setSubmitting(true);
+    setError(null);
 
     try {
-      const res = await fetch('/api/runs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch("/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ request: request.trim() }),
-      })
+      });
 
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.detail || 'Failed to start run')
+        const data = await res.json();
+        throw new Error(data.detail || "Failed to start run");
       }
 
-      const data = await res.json()
-      onRunStarted(data.run_id)
+      const data = await res.json();
+      onRunStarted(data.run_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error')
+      setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
-      setSubmitting(false)
+      setSubmitting(false);
     }
   }
 
@@ -55,13 +55,11 @@ export default function RequestForm({ onRunStarted }: Props) {
           rows={5}
           placeholder="Describe the website you want (e.g. pages, purpose, key features)…"
           value={request}
-          onChange={e => setRequest(e.target.value)}
+          onChange={(e) => setRequest(e.target.value)}
           disabled={submitting}
         />
 
-        {error && (
-          <p className="text-sm text-red-600">{error}</p>
-        )}
+        {error && <p className="text-sm text-red-600">{error}</p>}
 
         <button
           type="submit"
@@ -85,5 +83,5 @@ export default function RequestForm({ onRunStarted }: Props) {
         </button>
       </form>
     </section>
-  )
+  );
 }

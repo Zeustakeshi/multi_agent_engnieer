@@ -41,83 +41,83 @@ This research covers the technical foundation for Phase 1 of the AI Multi-Agent 
 
 ## Architectural Responsibility Map
 
-| Capability | Primary Tier | Secondary Tier | Rationale |
-|------------|-------------|----------------|-----------|
-| Agent Registry (ARCH-01) | Backend | - | YAML files on disk, loaded at startup |
-| Task Routing (ARCH-02) | Backend | - | LangGraph routing logic, reads registry |
-| Agent Execution (ARCH-03) | Backend | - | LangGraph graph execution, LLM calls |
-| Web UI Server | Backend | Frontend Server | FastAPI serves UI assets + SSE stream |
-| Real-time Progress | Backend | Frontend | SSE push from FastAPI, EventSource in React |
-| Sandbox Management | Backend | - | E2B SDK orchestrates sandbox lifecycle |
-| Code File Writing | Backend | Sandbox | State files -> disk -> sandbox build |
-| Preview Display | Frontend | - | iframe renders live sandbox URL |
+| Capability                | Primary Tier | Secondary Tier  | Rationale                                   |
+| ------------------------- | ------------ | --------------- | ------------------------------------------- |
+| Agent Registry (ARCH-01)  | Backend      | -               | YAML files on disk, loaded at startup       |
+| Task Routing (ARCH-02)    | Backend      | -               | LangGraph routing logic, reads registry     |
+| Agent Execution (ARCH-03) | Backend      | -               | LangGraph graph execution, LLM calls        |
+| Web UI Server             | Backend      | Frontend Server | FastAPI serves UI assets + SSE stream       |
+| Real-time Progress        | Backend      | Frontend        | SSE push from FastAPI, EventSource in React |
+| Sandbox Management        | Backend      | -               | E2B SDK orchestrates sandbox lifecycle      |
+| Code File Writing         | Backend      | Sandbox         | State files -> disk -> sandbox build        |
+| Preview Display           | Frontend     | -               | iframe renders live sandbox URL             |
 
 ## Phase Requirements
 
-| ID | Description | Research Support |
-|----|-------------|------------------|
+| ID      | Description                                               | Research Support                  |
+| ------- | --------------------------------------------------------- | --------------------------------- |
 | CORE-01 | Planner agent decomposes user request into execution plan | LangGraph sequential node pattern |
-| CORE-02 | Frontend/UI agent generates Next.js pages/components | Agent prompts + LLM integration |
-| CORE-03 | Backend/API agent generates API routes/server logic | Agent prompts + LLM integration |
-| CORE-04 | Database agent generates schema and data access code | Agent prompts + LLM integration |
-| CORE-05 | QA agent validates website (build success + screenshot) | E2B sandbox + screenshot API |
-| CORE-06 | End-to-end pipeline from user request to runnable website | Full integration of above |
-| ARCH-01 | Registry stores agent list with Agent Card metadata | YAML discovery pattern |
-| ARCH-02 | Routing layer routes tasks to registered agents | LangGraph conditional routing |
-| ARCH-03 | Execution layer runs agents and returns results | LangGraph StateGraph |
-| ARCH-04 | Add agent without modifying core code | YAML file addition = registration |
-| UI-01 | User submits website request via Web UI | FastAPI endpoint + React form |
-| UI-02 | User views per-agent progress in real-time | SSE streaming + React state |
-| UI-03 | User previews generated website | iframe pointing to sandbox URL |
-| EXEC-01 | Website built and run in E2B sandbox | E2B SDK sandbox management |
-| EXEC-02 | QA results feed into accuracy metrics | State persistence pattern |
+| CORE-02 | Frontend/UI agent generates Next.js pages/components      | Agent prompts + LLM integration   |
+| CORE-03 | Backend/API agent generates API routes/server logic       | Agent prompts + LLM integration   |
+| CORE-04 | Database agent generates schema and data access code      | Agent prompts + LLM integration   |
+| CORE-05 | QA agent validates website (build success + screenshot)   | E2B sandbox + screenshot API      |
+| CORE-06 | End-to-end pipeline from user request to runnable website | Full integration of above         |
+| ARCH-01 | Registry stores agent list with Agent Card metadata       | YAML discovery pattern            |
+| ARCH-02 | Routing layer routes tasks to registered agents           | LangGraph conditional routing     |
+| ARCH-03 | Execution layer runs agents and returns results           | LangGraph StateGraph              |
+| ARCH-04 | Add agent without modifying core code                     | YAML file addition = registration |
+| UI-01   | User submits website request via Web UI                   | FastAPI endpoint + React form     |
+| UI-02   | User views per-agent progress in real-time                | SSE streaming + React state       |
+| UI-03   | User previews generated website                           | iframe pointing to sandbox URL    |
+| EXEC-01 | Website built and run in E2B sandbox                      | E2B SDK sandbox management        |
+| EXEC-02 | QA results feed into accuracy metrics                     | State persistence pattern         |
 
 ## Standard Stack
 
 ### Core (Python Backend)
 
-| Library | Version | Purpose | Why Standard |
-|---------|---------|---------|--------------|
-| langgraph | 1.2.11 | Multi-agent orchestration graph | [VERIFIED: PyPI] Primary orchestration framework, StateGraph with TypedDict state |
-| fastapi | 0.141.1 | REST API + SSE streaming | [VERIFIED: PyPI] Native StreamingResponse for SSE, async throughout |
-| uvicorn | 0.52.4 | ASGI server | [VERIFIED: PyPI] Standard FastAPI companion |
-| pydantic | 2.13.5 | Data validation | [VERIFIED: PyPI] LangGraph dependency, type safety |
-| pyyaml | 6.0.3 | YAML registry parsing | [VERIFIED: PyPI] Read agent YAML definitions |
-| httpx | 0.28.1 | HTTP client | [VERIFIED: PyPI] Async HTTP for future integrations |
-| e2b | 2.46.4 | Cloud sandbox management | [VERIFIED: PyPI] Sandbox creation, commands, file ops |
+| Library   | Version | Purpose                         | Why Standard                                                                      |
+| --------- | ------- | ------------------------------- | --------------------------------------------------------------------------------- |
+| langgraph | 1.2.11  | Multi-agent orchestration graph | [VERIFIED: PyPI] Primary orchestration framework, StateGraph with TypedDict state |
+| fastapi   | 0.141.1 | REST API + SSE streaming        | [VERIFIED: PyPI] Native StreamingResponse for SSE, async throughout               |
+| uvicorn   | 0.52.4  | ASGI server                     | [VERIFIED: PyPI] Standard FastAPI companion                                       |
+| pydantic  | 2.13.5  | Data validation                 | [VERIFIED: PyPI] LangGraph dependency, type safety                                |
+| pyyaml    | 6.0.3   | YAML registry parsing           | [VERIFIED: PyPI] Read agent YAML definitions                                      |
+| httpx     | 0.28.1  | HTTP client                     | [VERIFIED: PyPI] Async HTTP for future integrations                               |
+| e2b       | 2.46.4  | Cloud sandbox management        | [VERIFIED: PyPI] Sandbox creation, commands, file ops                             |
 
 ### Supporting (Python Backend)
 
-| Library | Version | Purpose | When to Use |
-|---------|---------|---------|-------------|
-| openai | latest | LLM API client | Agent code generation |
-| python-dotenv | latest | Environment variables | E2B_API_KEY, OPENAI_API_KEY |
+| Library       | Version | Purpose               | When to Use                 |
+| ------------- | ------- | --------------------- | --------------------------- |
+| openai        | latest  | LLM API client        | Agent code generation       |
+| python-dotenv | latest  | Environment variables | E2B_API_KEY, OPENAI_API_KEY |
 
 ### Core (Frontend Web UI)
 
-| Library | Version | Purpose | Why Standard |
-|---------|---------|---------|--------------|
-| react | 19.2.8 | UI framework | [VERIFIED: npm] From UI-SPEC.md design contract |
-| vite | 8.2.2 | Build tool | [VERIFIED: npm] Fast HMR, standard React tooling |
-| typescript | 7.0.2 | Type safety | [VERIFIED: npm] From UI-SPEC.md |
-| tailwindcss | 4.3.3 | Styling | [VERIFIED: npm] From UI-SPEC.md design contract |
-| @radix-ui/react-slot | 1.3.3 | Accessible primitives | [VERIFIED: npm] shadcn foundation |
-| lucide-react | 1.42.0 | Icons | [VERIFIED: npm] From UI-SPEC.md |
+| Library              | Version | Purpose               | Why Standard                                     |
+| -------------------- | ------- | --------------------- | ------------------------------------------------ |
+| react                | 19.2.8  | UI framework          | [VERIFIED: npm] From UI-SPEC.md design contract  |
+| vite                 | 8.2.2   | Build tool            | [VERIFIED: npm] Fast HMR, standard React tooling |
+| typescript           | 7.0.2   | Type safety           | [VERIFIED: npm] From UI-SPEC.md                  |
+| tailwindcss          | 4.3.3   | Styling               | [VERIFIED: npm] From UI-SPEC.md design contract  |
+| @radix-ui/react-slot | 1.3.3   | Accessible primitives | [VERIFIED: npm] shadcn foundation                |
+| lucide-react         | 1.42.0  | Icons                 | [VERIFIED: npm] From UI-SPEC.md                  |
 
 ### Supporting (Frontend)
 
-| Library | Version | Purpose | When to Use |
-|---------|---------|---------|-------------|
-| sse-client / eventsource | latest | SSE client | If EventSource polyfill needed |
+| Library                  | Version | Purpose    | When to Use                    |
+| ------------------------ | ------- | ---------- | ------------------------------ |
+| sse-client / eventsource | latest  | SSE client | If EventSource polyfill needed |
 
 ### Alternatives Considered
 
-| Instead of | Could Use | Tradeoff |
-|------------|-----------|----------|
-| SSE | WebSocket | SSE simpler for server->client only; WebSocket for bidirectional if needed later |
-| E2B | Fly.io/Vercel Container | E2B is purpose-built for code execution/sandboxing; containers need more setup |
-| LangGraph | Custom graph implementation | LangGraph saves significant boilerplate for state management, retry, checkpointing |
-| React SPA | Next.js for Web UI | SPA sufficient for control panel; avoids SSR complexity for operator-facing tool |
+| Instead of | Could Use                   | Tradeoff                                                                           |
+| ---------- | --------------------------- | ---------------------------------------------------------------------------------- |
+| SSE        | WebSocket                   | SSE simpler for server->client only; WebSocket for bidirectional if needed later   |
+| E2B        | Fly.io/Vercel Container     | E2B is purpose-built for code execution/sandboxing; containers need more setup     |
+| LangGraph  | Custom graph implementation | LangGraph saves significant boilerplate for state management, retry, checkpointing |
+| React SPA  | Next.js for Web UI          | SPA sufficient for control panel; avoids SSR complexity for operator-facing tool   |
 
 **Installation:**
 
@@ -133,21 +133,21 @@ npm install react@19.2.8 vite@8.2.2 typescript@7.0.2 tailwindcss@4.3.3 @radix-ui
 
 > All packages verified against PyPI (Python) and npm (JavaScript) registries.
 
-| Package | Registry | Age | Downloads | Source Repo | Verdict | Disposition |
-|---------|----------|-----|-----------|-------------|---------|-------------|
-| langgraph | PyPI | 8+ years | High (LangChain ecosystem) | github.com/langchain-ai/langgraph | OK | Approved |
-| fastapi | PyPI | 8+ years | Very High | github.com/fastapi/fastapi | OK | Approved |
-| uvicorn | PyPI | 8+ years | Very High | github.com/encode/uvicorn | OK | Approved |
-| pydantic | PyPI | 8+ years | Very High | github.com/pydantic/pydantic | OK | Approved |
-| pyyaml | PyPI | 15+ years | Very High | github.com/yaml/pyyaml | OK | Approved |
-| httpx | PyPI | 7+ years | High | github.com/encode/httpx | OK | Approved |
-| e2b | PyPI | 3+ years | Growing | github.com/e2b-dev/e2b | OK | Approved |
-| react | npm | 12+ years | Very High | github.com/facebook/react | OK | Approved |
-| vite | npm | 5+ years | Very High | github.com/vitejs/vite | OK | Approved |
-| typescript | npm | 10+ years | Very High | github.com/microsoft/TypeScript | OK | Approved |
-| tailwindcss | npm | 7+ years | Very High | github.com/tailwindlabs/tailwindcss | OK | Approved |
-| @radix-ui/react-slot | npm | 5+ years | High | github.com/radix-ui/primitives | OK | Approved |
-| lucide-react | npm | 5+ years | High | github.com/lucide-icons/lucide | OK | Approved |
+| Package              | Registry | Age       | Downloads                  | Source Repo                         | Verdict | Disposition |
+| -------------------- | -------- | --------- | -------------------------- | ----------------------------------- | ------- | ----------- |
+| langgraph            | PyPI     | 8+ years  | High (LangChain ecosystem) | github.com/langchain-ai/langgraph   | OK      | Approved    |
+| fastapi              | PyPI     | 8+ years  | Very High                  | github.com/fastapi/fastapi          | OK      | Approved    |
+| uvicorn              | PyPI     | 8+ years  | Very High                  | github.com/encode/uvicorn           | OK      | Approved    |
+| pydantic             | PyPI     | 8+ years  | Very High                  | github.com/pydantic/pydantic        | OK      | Approved    |
+| pyyaml               | PyPI     | 15+ years | Very High                  | github.com/yaml/pyyaml              | OK      | Approved    |
+| httpx                | PyPI     | 7+ years  | High                       | github.com/encode/httpx             | OK      | Approved    |
+| e2b                  | PyPI     | 3+ years  | Growing                    | github.com/e2b-dev/e2b              | OK      | Approved    |
+| react                | npm      | 12+ years | Very High                  | github.com/facebook/react           | OK      | Approved    |
+| vite                 | npm      | 5+ years  | Very High                  | github.com/vitejs/vite              | OK      | Approved    |
+| typescript           | npm      | 10+ years | Very High                  | github.com/microsoft/TypeScript     | OK      | Approved    |
+| tailwindcss          | npm      | 7+ years  | Very High                  | github.com/tailwindlabs/tailwindcss | OK      | Approved    |
+| @radix-ui/react-slot | npm      | 5+ years  | High                       | github.com/radix-ui/primitives      | OK      | Approved    |
+| lucide-react         | npm      | 5+ years  | High                       | github.com/lucide-icons/lucide      | OK      | Approved    |
 
 **Packages removed due to [SLOP] verdict:** None
 **Packages flagged as suspicious [SUS]:** None
@@ -385,7 +385,7 @@ async def event_generator(run_id: str):
     while True:
         # Check for new state from LangGraph
         state = get_pipeline_state(run_id)
-        
+
         if state:
             # Send agent status update
             event = json.dumps({
@@ -395,11 +395,11 @@ async def event_generator(run_id: str):
                 "qa_result": state.qa_result
             })
             yield f"data: {event}\n\n"
-        
+
         # Check if pipeline complete
         if state and state.status in ("completed", "failed"):
             break
-            
+
         await asyncio.sleep(0.5)  # Poll interval
 
 @app.get("/api/runs/{run_id}/stream")
@@ -431,19 +431,19 @@ async with Sandbox.create() as sandbox:
     # Upload generated files
     for file_path, content in files.items():
         sandbox.files.write(f"/workspace/{file_path}", content)
-    
+
     # Run build commands
     install_result = sandbox.commands.run("cd /workspace && npm install")
     if install_result.exit_code != 0:
         return {"success": False, "error": install_result.stderr}
-    
+
     build_result = sandbox.commands.run("cd /workspace && npm run build")
     if build_result.exit_code != 0:
         return {"success": False, "error": build_result.stderr}
-    
+
     # Capture screenshot (if desktop package available)
     screenshot = await sandbox.screenshot()
-    
+
     return {"success": True, "screenshot": screenshot}
 ```
 
@@ -471,7 +471,7 @@ def load_registry(registry_dir: str = "registry") -> dict[str, AgentCard]:
     """Discover and load all agent YAML files."""
     agents = {}
     registry_path = Path(registry_dir)
-    
+
     for yaml_file in registry_path.glob("*.yaml"):
         with open(yaml_file) as f:
             card = yaml.safe_load(f)
@@ -479,7 +479,7 @@ def load_registry(registry_dir: str = "registry") -> dict[str, AgentCard]:
             if not all(k in card for k in ("role", "prompt", "input_schema", "output_schema")):
                 raise ValueError(f"Invalid agent card in {yaml_file}: missing required fields")
             agents[card["role"]] = card
-    
+
     return agents
 
 # Example registry/planner.yaml:
@@ -499,13 +499,13 @@ def load_registry(registry_dir: str = "registry") -> dict[str, AgentCard]:
 
 ## Don't Hand-Roll
 
-| Problem | Don't Build | Use Instead | Why |
-|---------|-------------|-------------|-----|
-| Multi-agent state management | Custom state dict + function routing | LangGraph StateGraph | Checkpointing, retry, streaming built-in |
-| Real-time push updates | WebSocket server + reconnection logic | FastAPI StreamingResponse + SSE | Simpler for unidirectional, browser native |
-| Sandbox execution | Docker API + custom security | E2B SDK | Purpose-built, handles isolation/security |
-| Agent discovery | Database + CRUD API | YAML files + glob scan | Zero infra, version-controllable |
-| Agent definition schema | Custom JSON validator | Pydantic models | LangGraph dependency, battle-tested |
+| Problem                      | Don't Build                           | Use Instead                     | Why                                        |
+| ---------------------------- | ------------------------------------- | ------------------------------- | ------------------------------------------ |
+| Multi-agent state management | Custom state dict + function routing  | LangGraph StateGraph            | Checkpointing, retry, streaming built-in   |
+| Real-time push updates       | WebSocket server + reconnection logic | FastAPI StreamingResponse + SSE | Simpler for unidirectional, browser native |
+| Sandbox execution            | Docker API + custom security          | E2B SDK                         | Purpose-built, handles isolation/security  |
+| Agent discovery              | Database + CRUD API                   | YAML files + glob scan          | Zero infra, version-controllable           |
+| Agent definition schema      | Custom JSON validator                 | Pydantic models                 | LangGraph dependency, battle-tested        |
 
 **Key insight:** This project is a research prototype, not a production system. Hand-rolling orchestration infrastructure (state management, retry logic, sandbox security) would consume the entire 2-3 month timeline without adding to the research contribution.
 
@@ -518,6 +518,7 @@ def load_registry(registry_dir: str = "registry") -> dict[str, AgentCard]:
 **Why it happens:** Sandboxes are reused for cost efficiency (D-09), but old files remain when new code is uploaded to the same directory.
 
 **How to avoid:** Implement explicit cleanup in pool manager:
+
 ```python
 async def acquire_sandbox(self) -> Sandbox:
     sandbox = await self._pool.get()
@@ -535,6 +536,7 @@ async def acquire_sandbox(self) -> Sandbox:
 **Why it happens:** E2B operations can take minutes; default SSE timeout or network interruption kills connection.
 
 **How to avoid:**
+
 - Frontend implements reconnection with exponential backoff
 - Backend sends heartbeat events every 30 seconds
 - Store last-known state in backend for re-sync on reconnect
@@ -548,6 +550,7 @@ async def acquire_sandbox(self) -> Sandbox:
 **Why it happens:** Multiple agents making sequential LLM calls; token limits or quota exhaustion.
 
 **How to avoid:**
+
 - Implement retry with exponential backoff (D-07)
 - Add request delay between agents
 - Store retry count in state for observability
@@ -561,6 +564,7 @@ async def acquire_sandbox(self) -> Sandbox:
 **Why it happens:** Each agent adds generated code to state; large projects could be 100+ files.
 
 **How to avoid:**
+
 - Write files to disk incrementally (per D-06, write at QA step only)
 - Consider streaming file paths instead of content
 - Set reasonable limits on total file size
@@ -574,6 +578,7 @@ async def acquire_sandbox(self) -> Sandbox:
 **Why it happens:** E2B sandbox has lifecycle limits; long preview sessions may exceed timeout.
 
 **How to avoid:**
+
 - Keep sandbox alive during user session (implement ping/keepalive)
 - Document preview timeout expectation
 - Provide "screenshot-only" fallback
@@ -606,16 +611,16 @@ class PipelineState(TypedDict):
     # Input
     request: str
     run_id: str
-    
+
     # Accumulated by agents
     plan: Plan | None
     files: dict[str, str]  # file_path -> content
     qa_result: QAResult | None
-    
+
     # Error handling
     error: str | None
     retry_count: int
-    
+
     # SSE streaming
     current_agent: str | None
     agent_status: dict[str, str]  # agent_name -> status
@@ -625,47 +630,48 @@ class PipelineState(TypedDict):
 
 ```typescript
 // Source: [ASSUMED based on React patterns]
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef } from "react";
 
 interface AgentUpdate {
-  agent: string
-  status: 'pending' | 'running' | 'passed' | 'failed' | 'skipped'
-  files?: Record<string, string>
+  agent: string;
+  status: "pending" | "running" | "passed" | "failed" | "skipped";
+  files?: Record<string, string>;
   qa_result?: {
-    build_success: boolean
-    screenshot_url?: string
-  }
+    build_success: boolean;
+    screenshot_url?: string;
+  };
 }
 
 export function useSSE(runId: string | null) {
-  const [state, setState] = useState<AgentUpdate | null>(null)
-  const eventSourceRef = useRef<EventSource | null>(null)
+  const [state, setState] = useState<AgentUpdate | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
-    if (!runId) return
+    if (!runId) return;
 
-    const eventSource = new EventSource(`/api/runs/${runId}/stream`)
-    eventSourceRef.current = eventSource
+    const eventSource = new EventSource(`/api/runs/${runId}/stream`);
+    eventSourceRef.current = eventSource;
 
     eventSource.onmessage = (event) => {
-      const data = JSON.parse(event.data) as AgentUpdate
-      setState(data)
-    }
+      const data = JSON.parse(event.data) as AgentUpdate;
+      setState(data);
+    };
 
     eventSource.onerror = () => {
       // Reconnect with backoff
-      eventSource.close()
+      eventSource.close();
       setTimeout(() => {
-        if (runId) eventSourceRef.current = new EventSource(`/api/runs/${runId}/stream`)
-      }, 3000)
-    }
+        if (runId)
+          eventSourceRef.current = new EventSource(`/api/runs/${runId}/stream`);
+      }, 3000);
+    };
 
     return () => {
-      eventSource.close()
-    }
-  }, [runId])
+      eventSource.close();
+    };
+  }, [runId]);
 
-  return state
+  return state;
 }
 ```
 
@@ -706,27 +712,28 @@ output_schema:
 
 ## State of the Art
 
-| Old Approach | Current Approach | When Changed | Impact |
-|--------------|------------------|--------------|--------|
-| Hardcoded agent classes | YAML registry + dynamic loading | This phase | Adding agent = adding YAML file |
-| Per-request ephemeral sandbox | Reusable sandbox pool | This phase | Cost reduction, faster subsequent runs |
-| REST polling for status | SSE streaming | This phase | Real-time UX, less polling overhead |
-| Write files immediately | Accumulate in state, write at QA | This phase | Enables rollback on error |
-| Screenshot-only preview | iframe + live sandbox URL | This phase | Interactive preview |
+| Old Approach                  | Current Approach                 | When Changed | Impact                                 |
+| ----------------------------- | -------------------------------- | ------------ | -------------------------------------- |
+| Hardcoded agent classes       | YAML registry + dynamic loading  | This phase   | Adding agent = adding YAML file        |
+| Per-request ephemeral sandbox | Reusable sandbox pool            | This phase   | Cost reduction, faster subsequent runs |
+| REST polling for status       | SSE streaming                    | This phase   | Real-time UX, less polling overhead    |
+| Write files immediately       | Accumulate in state, write at QA | This phase   | Enables rollback on error              |
+| Screenshot-only preview       | iframe + live sandbox URL        | This phase   | Interactive preview                    |
 
 **Deprecated/outdated:**
+
 - Sequential synchronous agent execution: Still used here (D-04), but parallel execution is a Phase 2+ consideration
 - Static HTML preview: Replaced by live iframe preview
 
 ## Assumptions Log
 
-| # | Claim | Section | Risk if Wrong |
-|---|-------|---------|---------------|
-| A1 | E2B SDK 2.x supports file upload, screenshot, and sandbox pooling | Sandbox Integration | Sandbox operations may require different API |
-| A2 | LangGraph TypedDict state can hold 100+ files without memory issues | Architecture Patterns | May need streaming/chunking approach |
-| A3 | FastAPI StreamingResponse works with LangGraph async execution | SSE Integration | May need threading or alternative SSE library |
-| A4 | E2B sandbox can run `npm install && npm run build` successfully | Sandbox Integration | Build environment may differ from local |
-| A5 | SSE reconnection handling not needed for MVP | Common Pitfalls | May need reconnection logic sooner than expected |
+| #   | Claim                                                               | Section               | Risk if Wrong                                    |
+| --- | ------------------------------------------------------------------- | --------------------- | ------------------------------------------------ |
+| A1  | E2B SDK 2.x supports file upload, screenshot, and sandbox pooling   | Sandbox Integration   | Sandbox operations may require different API     |
+| A2  | LangGraph TypedDict state can hold 100+ files without memory issues | Architecture Patterns | May need streaming/chunking approach             |
+| A3  | FastAPI StreamingResponse works with LangGraph async execution      | SSE Integration       | May need threading or alternative SSE library    |
+| A4  | E2B sandbox can run `npm install && npm run build` successfully     | Sandbox Integration   | Build environment may differ from local          |
+| A5  | SSE reconnection handling not needed for MVP                        | Common Pitfalls       | May need reconnection logic sooner than expected |
 
 ## Open Questions
 
@@ -757,20 +764,22 @@ output_schema:
 
 ## Environment Availability
 
-| Dependency | Required By | Available | Version | Fallback |
-|------------|------------|-----------|---------|----------|
-| Python 3.11+ | Backend | ✓ | 3.12 | Upgrade Python |
-| Node.js 18+ | Frontend | ✓ | 20.x | Install via nvm |
-| pip | Python packages | ✓ | 24.x | Install via ensurepip |
-| npm | Frontend packages | ✓ | 10.x | Install with Node |
-| E2B API key | Sandbox | ✗ | — | Get from e2b.dev |
-| OpenAI API key | LLM agents | ✗ | — | Get from platform.openai.com |
+| Dependency     | Required By       | Available | Version | Fallback                     |
+| -------------- | ----------------- | --------- | ------- | ---------------------------- |
+| Python 3.11+   | Backend           | ✓         | 3.12    | Upgrade Python               |
+| Node.js 18+    | Frontend          | ✓         | 20.x    | Install via nvm              |
+| pip            | Python packages   | ✓         | 24.x    | Install via ensurepip        |
+| npm            | Frontend packages | ✓         | 10.x    | Install with Node            |
+| E2B API key    | Sandbox           | ✗         | —       | Get from e2b.dev             |
+| OpenAI API key | LLM agents        | ✗         | —       | Get from platform.openai.com |
 
 **Missing dependencies with no fallback:**
+
 - E2B API key — required for sandbox execution, must be obtained from e2b.dev
 - OpenAI API key — required for LLM agents, must be obtained from platform.openai.com
 
 **Missing dependencies with fallback:**
+
 - None — all local tools are available
 
 ## Security Domain
@@ -779,36 +788,39 @@ output_schema:
 
 ### Applicable ASVS Categories
 
-| ASVS Category | Applies | Standard Control |
-|---------------|---------|-----------------|
-| V2 Authentication | No | No user auth in Phase 1 |
-| V3 Session Management | No | No sessions in Phase 1 |
-| V4 Access Control | No | Single-user research tool |
-| V5 Input Validation | Yes | Pydantic validation on all API inputs |
-| V6 Cryptography | No | No sensitive data in Phase 1 |
-| V9 Communications | Yes | HTTPS assumed (E2B + OpenAI) |
+| ASVS Category         | Applies | Standard Control                      |
+| --------------------- | ------- | ------------------------------------- |
+| V2 Authentication     | No      | No user auth in Phase 1               |
+| V3 Session Management | No      | No sessions in Phase 1                |
+| V4 Access Control     | No      | Single-user research tool             |
+| V5 Input Validation   | Yes     | Pydantic validation on all API inputs |
+| V6 Cryptography       | No      | No sensitive data in Phase 1          |
+| V9 Communications     | Yes     | HTTPS assumed (E2B + OpenAI)          |
 
 ### Known Threat Patterns for LangGraph + E2B Stack
 
-| Pattern | STRIDE | Standard Mitigation |
-|---------|--------|---------------------|
-| Malicious code in generated files | Information Disclosure | E2B sandbox isolation; code review in Phase 2+ |
-| Prompt injection via user request | Tampering/Reputation | Input validation; prompt templating |
-| API key exposure | Information Disclosure | Environment variables only; .env not in git |
-| Sandbox escape | Elevation | E2B managed security; out of scope per PROJECT.md |
+| Pattern                           | STRIDE                 | Standard Mitigation                               |
+| --------------------------------- | ---------------------- | ------------------------------------------------- |
+| Malicious code in generated files | Information Disclosure | E2B sandbox isolation; code review in Phase 2+    |
+| Prompt injection via user request | Tampering/Reputation   | Input validation; prompt templating               |
+| API key exposure                  | Information Disclosure | Environment variables only; .env not in git       |
+| Sandbox escape                    | Elevation              | E2B managed security; out of scope per PROJECT.md |
 
 ## Sources
 
 ### Primary (HIGH confidence)
+
 - [PyPI Registry](https://pypi.org) - Package version verification
 - [npm Registry](https://npmjs.com) - Package version verification
 
 ### Secondary (MEDIUM confidence)
+
 - [LangChain LangGraph Documentation](https://docs.langchain.com/oss/python/langgraph/overview) - StateGraph patterns, TypedDict state
 - [E2B Documentation](https://docs.e2b.dev) - Sandbox SDK patterns, Python API
 - [FastAPI Documentation](https://fastapi.tiangolo.com) - SSE streaming patterns
 
 ### Tertiary (LOW confidence)
+
 - WebSearch results for E2B pooling patterns
 - WebSearch results for LangGraph retry patterns
 - WebSearch results for sandbox lifecycle management
@@ -816,6 +828,7 @@ output_schema:
 ## Metadata
 
 **Confidence breakdown:**
+
 - Standard stack: MEDIUM-HIGH - All packages verified on registries, versions confirmed
 - Architecture: MEDIUM - Patterns based on documentation, not fully implemented
 - Pitfalls: MEDIUM - Common patterns identified, but E2B specifics need verification
