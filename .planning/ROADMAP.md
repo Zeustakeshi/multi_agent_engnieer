@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution** - Người dùng gửi yêu cầu qua Web UI và nhận về một website Next.js full-stack chạy được thật, đã qua QA trong sandbox đám mây (completed 2026-09-08)
 - [ ] **Phase 2: Agent Card Schema & Custom Agent Replacement** - Người dùng viết một Agent Card tùy chỉnh thay thế 1 trong 5 agent mặc định mà không sửa code điều phối lõi
-- [ ] **Phase 3: Export/Import & Validation Gate** - Người dùng export Agent Card ra file di động, import vào hệ thống khác, qua một lớp validate + test case tối thiểu trước khi được chạy thật
+- [ ] **Phase 3: Export/Import & Validation Gate** - Người dùng export Agent Card ra file di động, import vào hệ thống khác, qua một lớp validate + test case tối thiểu trước khi được chạy thật [In progress]
 - [ ] **Phase 4: Research Experiment Harness & Benchmark** - Bộ thực nghiệm đo lường cả 3 câu hỏi nghiên cứu và so sánh baseline vs cơ chế custom
 
 ## Phase Details
@@ -65,7 +65,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 3. Khi import, hệ thống validate Agent Card đúng theo schema (trường bắt buộc, định dạng input/output) và từ chối card không hợp lệ (VALIDATE-01)
 4. Khi import, hệ thống chạy thử 1 test case mẫu trên agent ứng viên và từ chối agent bị lỗi/crash (VALIDATE-02)
 5. Chỉ agent vượt qua cả validate schema và test case mẫu mới được phép chạy trong pipeline thật (VALIDATE-03)
-   **Plans**: TBD
+   **Plans**: 1/1 plans
+   **Plan list**:
+
+   - [x] 03-01-PLAN.md — Export/import/validation gate: exporter.py, importer.py, validation.py, FastAPI endpoints, tests
 
 ### Phase 4: Research Experiment Harness & Benchmark
 
