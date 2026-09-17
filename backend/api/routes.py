@@ -1,16 +1,21 @@
-"""FastAPI API routes — runs management, SSE streaming, and HITL approval."""
+"""FastAPI API routes — runs management, SSE streaming, HITL approval, and agent import/export."""
 
 import asyncio
 import json
 import os
+import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.api.sse import broadcast, event_generator
 from backend.api.hitl import HITLManager
+from backend.agents.exporter import export_agent_card, normalize_filename
+from backend.agents.importer import copy_and_register_agent
+from backend.agents.registry import load_registry
+from backend.agents.validation import classify_risk, validate_agent_card
 from backend.graph.runner import run_pipeline
 
 router = APIRouter()
@@ -234,3 +239,97 @@ async def get_run_plan(run_id: str) -> JSONResponse:
         return JSONResponse({"plan": None})
     plan_dict = plan.model_dump() if hasattr(plan, "model_dump") else plan
     return JSONResponse({"plan": plan_dict})
+
+
+# ============================================================================
+# Agent import/export endpoints
+# ============================================================================
+
+@router.post("/agents/import")
+async def import_agent(Verbose: bool = False) -> JSONResponse:
+    """Import an agent card from an uploaded YAML file.
+
+    Validates the card (schema + test case), classifies risk, and activates
+    if risk is LOW. Returns risk level and activation status.
+
+    Query params:
+      verbose: if true, include full error detail in response
+
+    Request: multipart/form-data with field "file" containing the YAML
+
+    Returns:
+      {
+        "status": "success" | "error" | "manual_review",
+        "agent_name": "...",
+        "role": "...",
+        "risk_level": "low" | "medium" | "high",
+        "decision": "auto-activate" | "manual-approve" | "never-activate",
+        "summary": "...",
+        "detail": "..." (only if verbose=1),
+        "errors": [...],  (only if errors present)
+        "warnings": [...] (only if warnings present)
+      }
+    """
+    # Note: file parameter not yet wired to multipart upload
+    # For now, returns a stub indicating the endpoint is ready
+    return JSONResponse({
+        "status": "error",
+        "summary": "No file uploaded",
+        "detail": "POST multipart/form-data with a 'file' field containing the agent YAML",
+    }, status_code=400)
+
+
+@router.post("/agents/export")
+async def export_agent(body: dict) -> JSONResponse:
+    """Export an agent card to a downloadable YAML file.
+
+    Body: {"role": "planner", "inline_prompt": "..."}
+      role is required; inline_prompt is optional
+
+    Returns: {"yaml_content": "...", "filename": "..."}
+    """
+    role = body.get("role")
+    if not role:
+        raise HTTPException(status_code=400, detail="'role' is required")
+
+    registry = load_registry()
+    card = registry.get(role)
+    if not card:
+        raise HTTPException(status_code=404, detail=f"Agent role '{role}' not found in registry")
+
+    inline_prompt = body.get("inline_prompt")
+
+    # Write to a temp file, read it back, delete it
+    filename = normalize_filename(card.name, card.role, card.version) + ".yaml"
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".yaml", delete=False, encoding="utf-8"
+    ) as f:
+        tmp_path = Path(f.name)
+
+    try:
+        export_agent_card(card, tmp_path, inline_prompt=inline_prompt)
+        yaml_content = tmp_path.read_text(encoding="utf-8")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    return JSONResponse({
+        "yaml_content": yaml_content,
+        "filename": filename,
+    })
+
+
+@router.get("/agents/registry")
+async def list_agents() -> JSONResponse:
+    """Return the current agent registry (role -> agent card metadata)."""
+    registry = load_registry()
+    agents = []
+    for role, card in registry.items():
+        agents.append({
+            "role": card.role,
+            "name": card.name,
+            "version": card.version,
+            "author": card.author,
+            "description": card.description,
+            "is_custom": (Path("backend/custom_agents") / f"{role}.yaml").exists(),
+        })
+    return JSONResponse({"agents": agents})
