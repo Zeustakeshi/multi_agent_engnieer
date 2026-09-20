@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import RequestForm from "./components/RequestForm";
 import AgentTracker from "./components/AgentTracker";
 import PlanReview from "./components/PlanReview";
@@ -41,10 +41,13 @@ export default function App() {
 
   const agentOrder = ["planner", "database", "backend", "frontend", "qa"];
 
-  // Connect SSE when runId is set
-  useSSE(runId, (event) => {
+  // Stable callback — useSSE depends on this identity
+  const handleEvent = useCallback((event: PipelineEvent) => {
     setEvents((prev) => ({ ...prev, ...event }));
-  });
+  }, []);
+
+  // Connect SSE when runId is set
+  useSSE(runId, handleEvent);
 
   return (
     <div className="min-h-screen bg-white text-zinc-900">
@@ -74,7 +77,7 @@ export default function App() {
               modifications={modifications}
               onModificationsChange={setModifications}
               onApproved={() => {
-                setEvents({ ...events, awaiting_review: false });
+                setEvents((prev) => ({ ...prev, awaiting_review: false }));
               }}
             />
           )}

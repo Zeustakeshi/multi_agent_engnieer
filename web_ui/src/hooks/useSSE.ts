@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { PipelineEvent } from "../App";
 
+const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
 export function useSSE(
   runId: string | null,
   onEvent: (event: PipelineEvent) => void,
@@ -13,6 +15,7 @@ export function useSSE(
 
     let es: EventSource | null = null;
     let closed = false;
+    let receivedTerminal = false;
 
     function connect() {
       if (closed) return;
@@ -24,12 +27,9 @@ export function useSSE(
           onEvent(data);
           retryCount.current = 0;
 
-          // Auto-reconnect on completion/failure
-          if (
-            data.status === "completed" ||
-            data.status === "failed" ||
-            data.status === "cancelled"
-          ) {
+          // Close connection on terminal status (no more events expected)
+          if (data.status && TERMINAL_STATUSES.has(data.status)) {
+            receivedTerminal = true;
             es?.close();
           }
         } catch {
@@ -41,7 +41,10 @@ export function useSSE(
         if (closed) return;
         es?.close();
 
-        // Retry with backoff (max 3 attempts)
+        // If we already received a terminal event, don't reconnect
+        if (receivedTerminal) return;
+
+        // Exponential backoff (max 3 attempts, max 10s delay)
         if (retryCount.current < 3) {
           const delay = Math.min(1000 * Math.pow(2, retryCount.current), 10000);
           retryCount.current++;
@@ -54,6 +57,7 @@ export function useSSE(
 
     return () => {
       closed = true;
+      receivedTerminal = true;  // prevent reconnect on unmount
       es?.close();
       if (reconnectTimeout.current) {
         clearTimeout(reconnectTimeout.current);

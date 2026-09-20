@@ -1,10 +1,31 @@
 """FastAPI application entry point."""
 
+import logging
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 # Load .env file if present
 load_dotenv()
+
+# Configure root logger FIRST — must be before any other imports that might log
+logging.basicConfig(
+    level=logging.DEBUG,  # DEBUG to see all logs
+    format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+    datefmt="%H:%M:%S",
+)
+
+# Enable HTTP request/response logging for debugging
+httpx_logger = logging.getLogger("httpx")
+httpx_logger.setLevel(logging.DEBUG)
+httpcore_logger = logging.getLogger("httpcore")
+httpcore_logger.setLevel(logging.DEBUG)
+
+# Silence noisy uvicorn access logs (keep warnings)
+uvicorn_access = logging.getLogger("uvicorn.access")
+uvicorn_access.setLevel(logging.WARNING)
+uvicorn_asgi = logging.getLogger("uvicorn.asgi")
+uvicorn_asgi.setLevel(logging.WARNING)
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware

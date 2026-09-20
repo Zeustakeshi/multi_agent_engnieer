@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SendHorizontal, Loader2 } from "lucide-react";
+import { SendHorizontal, Loader2, Clock } from "lucide-react";
 
 interface Props {
   onRunStarted: (runId: string) => void;
@@ -8,6 +8,7 @@ interface Props {
 export default function RequestForm({ onRunStarted }: Props) {
   const [request, setRequest] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const canSubmit = request.trim().length >= 10 && !submitting;
@@ -32,10 +33,10 @@ export default function RequestForm({ onRunStarted }: Props) {
       }
 
       const data = await res.json();
+      setRunId(data.run_id);
       onRunStarted(data.run_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
-    } finally {
       setSubmitting(false);
     }
   }
@@ -58,6 +59,21 @@ export default function RequestForm({ onRunStarted }: Props) {
           onChange={(e) => setRequest(e.target.value)}
           disabled={submitting}
         />
+
+        {runId && submitting && (
+          <div className="p-3 bg-blue-50 border border-blue-200 rounded-md">
+            <div className="flex items-center gap-2 mb-1">
+              <Clock className="w-4 h-4 text-blue-600" />
+              <span className="text-sm font-medium text-blue-900">Pipeline is running</span>
+            </div>
+            <p className="text-xs text-blue-700">
+              Planner is analyzing your request...
+            </p>
+            <p className="text-xs text-blue-600 mt-1">
+              The plan will appear here for your review before code generation starts.
+            </p>
+          </div>
+        )}
 
         {error && <p className="text-sm text-red-600">{error}</p>}
 
