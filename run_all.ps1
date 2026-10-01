@@ -14,7 +14,7 @@ Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$pr
 
 # Start Backend
 Write-Host "[2/2] Starting Backend (port 8000)..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$projectRoot'; `$env:PYTHONPATH='.'; `$env:NO_COLOR='1'; uvicorn 'backend.main:app' --host 0.0.0.0 --port 8000 --reload" -WindowStyle Normal
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$projectRoot'; `$env:PYTHONPATH='.'; `$env:NO_COLOR='1'; uvicorn 'backend.main:app' --reload --port 8000" -WindowStyle Normal
 
 Write-Host "`n======================================" -ForegroundColor Green
 Write-Host "  Services are starting!" -ForegroundColor Green

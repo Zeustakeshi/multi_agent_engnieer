@@ -4,6 +4,7 @@ import type { PipelineEvent } from "../App";
 interface Props {
   agents: string[];
   currentEvent: PipelineEvent;
+  generatedFiles?: Record<string, string>;
 }
 
 function AgentStep({
@@ -96,7 +97,9 @@ function getAgentStatus(
   return "pending";
 }
 
-export default function AgentTracker({ agents, currentEvent }: Props) {
+export default function AgentTracker({ agents, currentEvent, generatedFiles }: Props) {
+  const fileCount = generatedFiles ? Object.keys(generatedFiles).length : 0;
+
   return (
     <section className="bg-white border border-zinc-200 rounded-lg p-6">
       <h2 className="text-base font-semibold mb-4">Pipeline Progress</h2>
@@ -110,6 +113,12 @@ export default function AgentTracker({ agents, currentEvent }: Props) {
           />
         ))}
       </div>
+
+      {currentEvent.agent === "frontend" && fileCount > 0 && (
+        <p className="mt-2 text-xs text-zinc-500">
+          {fileCount} file{fileCount !== 1 ? "s" : ""} generated…
+        </p>
+      )}
 
       {currentEvent.error && (
         <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-md">

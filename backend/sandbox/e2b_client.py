@@ -1,8 +1,23 @@
 """E2B sandbox client for cloud-based code execution.
 
 E2B_API_KEY must be set in .env. Optionally set:
-  E2B_TEMPLATE   — sandbox template ID (default: "Node.js")
   E2B_TIMEOUT   — sandbox timeout in seconds (default: 300 = 5 min)
+
+Note: E2B SDK v2+ uses default base sandbox (no template alias like "Node.js").
+Custom templates require a pre-built template ID from the E2B dashboard.
+
+Usage — prefer the async context manager to guarantee cleanup::
+
+    from backend.sandbox.e2b_client import E2BClient
+
+    async def main():
+        async with E2BClient() as client:
+            await client.upload_files({"index.html": "<h1>Hello</h1>"})
+            success, output = await client.install_and_build()
+            url = await client.serve()
+            # ... use sandbox ...
+        # __aexit__ always calls kill(), even if an exception was raised
+
 """
 
 import logging
@@ -16,8 +31,10 @@ logger = logging.getLogger("backend.sandbox.e2b_client")
 
 # Config from env
 E2B_API_KEY = os.environ.get("E2B_API_KEY", "")
-E2B_TEMPLATE = os.environ.get("E2B_TEMPLATE", "Node.js")
-E2B_TIMEOUT = int(os.environ.get("E2B_TIMEOUT", "300"))
+E2B_TIMEOUT = int(os.environ.get("E2B_TIMEOUT", "600"))
+# Next.js dev server needs at least 1-2GB RAM; default is 512MB which OOMs.
+# Hobby plan max is 8GB. Default to 2GB for safety.
+E2B_RAM_MB = int(os.environ.get("E2B_RAM_MB", "2048"))
 
 
 class E2BClient:
@@ -37,81 +54,86 @@ class E2BClient:
         self._sandbox_url: str | None = None
 
     async def ensure_sandbox(self) -> AsyncSandbox:
-        """Return a live sandbox, creating one if needed."""
+        """Return a live sandbox, creating one if needed.
+
+        ALWAYS kills any existing sandbox first so config changes (vite.config.ts)
+        take effect. Otherwise the cached sandbox would use stale config.
+        """
         if self._sandbox is not None:
             try:
-                # Verify it's still alive by checking sandbox info
-                logger.info("[E2B] Reusing existing sandbox")
-                return self._sandbox
-            except Exception:
-                logger.warning("[E2B] Existing sandbox dead, creating new one")
+                logger.info("[E2B] Killing old sandbox %s to apply new config", self._sandbox.sandbox_id)
+                await self._sandbox.kill()
+            except Exception as e:
+                logger.warning("[E2B] Failed to kill old sandbox: %s", e)
+            finally:
                 self._sandbox = None
+                self._sandbox_url = None
 
-        logger.info("[E2B] Creating sandbox with template=%s, timeout=%ds", E2B_TEMPLATE, E2B_TIMEOUT)
+        logger.info("[E2B] Creating default base sandbox, timeout=%ds", E2B_TIMEOUT)
         self._sandbox = await AsyncSandbox.create(
-            template=E2B_TEMPLATE,
             timeout=E2B_TIMEOUT,
-            metadata={"purpose": "nextjs-generation"},
+            metadata={"purpose": "static-website-generation"},
             allow_internet_access=True,
         )
         logger.info("[E2B] Sandbox created: id=%s", self._sandbox.sandbox_id)
         return self._sandbox
 
-    async def upload_files(self, files: dict[str, str]) -> None:
-        """Upload generated files to the sandbox /workspace/ directory.
+    async def upload_file(self, path: str, content: str) -> None:
+        """Upload a single file to the sandbox /home/user/workspace/ directory.
 
-        Args:
-            files: Dict mapping file paths to their content
+        Uses sandbox.files.write (E2B SDK v2+ — the canonical file API).
+        sandbox.filesystem.write does NOT exist in this version of the SDK.
         """
         sandbox = await self.ensure_sandbox()
-        for path, content in files.items():
-            # Ensure parent directory exists
-            dir_path = "/".join(path.split("/")[:-1])
-            if dir_path:
-                try:
-                    await sandbox.commands.run(f"mkdir -p /workspace/{dir_path}")
-                except Exception:
-                    pass  # dir may already exist
+        full_path = f"/home/user/workspace/{path}"
 
-            logger.info("[E2B] Writing file: /workspace/%s", path)
+        # Ensure parent directory exists (sandbox.files.write doesn't auto-create,
+        # and sandbox.files.make_dir on a nested path that doesn't yet exist fails).
+        # Walk up and create each missing segment.
+        segments = full_path.split("/")
+        for i in range(2, len(segments)):  # start from /home/user
+            partial = "/".join(segments[:i])
             try:
-                await sandbox.filesystem.write(f"/workspace/{path}", content)
-            except Exception as e:
-                logger.error("[E2B] Failed to write /workspace/%s: %s", path, e)
-                raise
+                await sandbox.files.make_dir(partial)
+            except Exception:
+                pass  # likely already exists or non-issue
+
+        await sandbox.files.write(full_path, content)
+        logger.debug("[E2B] upload_file: %s (%d bytes)", full_path, len(content))
+
+    async def upload_files(self, files: dict[str, str]) -> None:
+        """Upload generated files to the sandbox /home/user/workspace/ directory."""
+        sandbox = await self.ensure_sandbox()
+        try:
+            await sandbox.files.make_dir("/home/user/workspace")
+        except Exception:
+            pass
+        for path, content in files.items():
+            await self.upload_file(path, content)
 
     async def install_and_build(self) -> tuple[bool, str]:
-        """Run npm install && npm run build in the sandbox.
+        """Run npm install (skip build — dev server is used for preview to save memory).
 
         Returns:
             Tuple of (success, output)
         """
         sandbox = await self.ensure_sandbox()
+        await sandbox.commands.run("mkdir -p /home/user/workspace")
         logger.info("[E2B] Running npm install...")
         output_lines: list[str] = []
 
         try:
-            result = await sandbox.commands.run("cd /workspace && npm install", timeout=180)
+            result = await sandbox.commands.run("cd /home/user/workspace && npm install", timeout=180)
             output_lines.append(f"[npm install] exit={result.exit_code}")
             output_lines.append(result.stdout)
             if result.stderr:
                 output_lines.append(f"[npm install stderr] {result.stderr}")
 
-            if result.exit_code != 0:
-                return False, "\n".join(output_lines)
-
-            logger.info("[E2B] Running npm run build...")
-            result = await sandbox.commands.run("cd /workspace && npm run build", timeout=300)
-            output_lines.append(f"\n[npm run build] exit={result.exit_code}")
-            output_lines.append(result.stdout)
-            if result.stderr:
-                output_lines.append(f"[npm run build stderr] {result.stderr}")
-
             return result.exit_code == 0, "\n".join(output_lines)
 
         except Exception as e:
-            logger.exception("[E2B] Build failed with exception: %s", e)
-            return False, f"Exception during build: {e}"
+            logger.exception("[E2B] npm install failed with exception: %s", e)
+            return False, f"Exception during npm install: {e}"
 
     async def serve(self, port: int = 3000) -> str:
         """Start the Next.js dev server and return the preview URL.
@@ -123,25 +145,43 @@ class E2BClient:
             Preview URL string (e.g. "https://xxx.e2b.dev")
         """
         sandbox = await self.ensure_sandbox()
+        await sandbox.commands.run("mkdir -p /home/user/workspace")
+        preview_url = f"https://{sandbox.sandbox_id}.e2b.dev"
 
-        # Start the dev server in the background
+        # Start the dev server using `background=True` so we don't wait for it to exit.
+        # Without this, commands.run blocks forever waiting for the long-running dev server.
+        logger.info("[E2B] Starting dev server at %s:%d in background...", sandbox.sandbox_id, port)
+        # Vite 5+ enforces a Host header check that blocks the E2B proxy hostname
+        # (xxx.e2b.dev) and shows "Invalid host". Use the vite.config.server.allowedHosts
+        # option set in _ensure_build_files; start with npm run dev which picks it up.
         await sandbox.commands.run(
-            f"cd /workspace && npm run dev -- --port {port} &",
+            f"cd /home/user/workspace && nohup npm run dev -- --port {port} --host 0.0.0.0 > /tmp/dev.log 2>&1",
             timeout=5,
+            background=True,
         )
-        # Give it time to start
+        logger.info("[E2B] Dev server process started, waiting for port %d...", port)
+        logger.info("[E2B] >>> PREVIEW_URL_RETURNED: %s", preview_url)
+
+        # Poll until the server is ready (check inside sandbox)
         import asyncio
-        await asyncio.sleep(5)
+        for i in range(60):  # up to 60 seconds — Next.js cold start can take 20-30s
+            await asyncio.sleep(1)
+            try:
+                result = await sandbox.commands.run(
+                    f"curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{port} || echo 'DOWN'",
+                    timeout=5,
+                )
+                status_code = result.stdout.strip()
+                if status_code and status_code not in ("DOWN", "", "000"):
+                    logger.info("[E2B] Server ready after ~%ds (HTTP %s)", i + 1, status_code)
+                    self._sandbox_url = preview_url
+                    return preview_url
+            except Exception as e:
+                logger.debug("[E2B] poll %d failed: %s", i, e)
 
-        # Wait for port to be ready
-        try:
-            await e2b.wait_for_port(f"{sandbox.sandbox_id}.e2b.dev", timeout=30)
-        except Exception:
-            pass  # ignore timeout, try anyway
-
-        self._sandbox_url = f"https://{sandbox.sandbox_id}.e2b.dev"
-        logger.info("[E2B] Server ready at %s", self._sandbox_url)
-        return self._sandbox_url
+        logger.warning("[E2B] Server may not be ready, returning URL anyway: %s", preview_url)
+        self._sandbox_url = preview_url
+        return preview_url
 
     async def capture_screenshot(self) -> str | None:
         """Capture a screenshot of the homepage.
@@ -165,17 +205,28 @@ class E2BClient:
             logger.warning("[E2B] Screenshot failed: %s", e)
             return None
 
+    async def __aenter__(self) -> "E2BClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.kill()
+
     async def kill(self) -> None:
-        """Kill the sandbox and clean up resources."""
-        if self._sandbox is not None:
-            try:
-                logger.info("[E2B] Killing sandbox: %s", self._sandbox.sandbox_id)
-                await self._sandbox.kill()
-            except Exception as e:
-                logger.warning("[E2B] Error killing sandbox: %s", e)
-            finally:
-                self._sandbox = None
-                self._sandbox_url = None
+        """Kill the sandbox and clean up resources.
+
+        Safe to call even if the sandbox was never created or is None.
+        Always clears state regardless of whether kill() succeeds.
+        """
+        if self._sandbox is None:
+            return
+        try:
+            logger.info("[E2B] Killing sandbox: %s", self._sandbox.sandbox_id)
+            await self._sandbox.kill()
+        except Exception as e:
+            logger.warning("[E2B] Error killing sandbox: %s", e)
+        finally:
+            self._sandbox = None
+            self._sandbox_url = None
 
     @property
     def preview_url(self) -> str | None:

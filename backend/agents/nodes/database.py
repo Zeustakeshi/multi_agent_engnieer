@@ -1,12 +1,11 @@
 """Database agent node — generates Prisma schema and data access utilities."""
 
-import json
 import logging
-import re
 import time
 from pathlib import Path
 
 from backend.agents.llm import call_llm
+from backend.agents.parse_utils import parse_llm_response
 from backend.graph.state import PipelineState
 
 logger = logging.getLogger("backend.agents.nodes.database")
@@ -40,44 +39,14 @@ async def database_node(state: PipelineState) -> dict:
     logger.info("[DATABASE NODE] User prompt prepared, length: %d chars", len(user_prompt))
 
     try:
-        result = await call_llm(
-            system_prompt, user_prompt, response_format={"type": "json_object"}
-        )
+        result = await call_llm(system_prompt, user_prompt)
         logger.info("[DATABASE NODE] LLM response received, length: %d chars", len(result))
 
-        def _fix_truncated(text):
-            depth, in_str, esc, end = 0, False, False, -1
-            for i, ch in enumerate(text):
-                if esc: esc = False; continue
-                if ch == "\\" and in_str: esc = True; continue
-                if ch == '"' and not esc: in_str = not in_str; continue
-                if in_str: continue
-                if ch in "{[": depth += 1
-                elif ch in "}]":
-                    depth -= 1
-                    if depth == 0: end = i + 1; break
-            if end > 0:
-                try: return json.loads(text[:end])
-                except: pass
-            return None
-
-        data = None
-        try: data = json.loads(result)
-        except: pass
-        if data is None:
-            m = re.search(r"```json\s*(.*?)\s*```", result, re.DOTALL)
-            if m:
-                try: data = json.loads(m.group(1))
-                except: pass
-        if data is None:
-            m = re.search(r"```json\s*(.*)", result, re.DOTALL)
-            if m: data = _fix_truncated(m.group(1))
-        if data is None:
-            data = _fix_truncated(result)
+        data = parse_llm_response(result, json_key="files")
         if data is None:
             raise ValueError(f"Failed to parse database response: {result[:300]}")
 
-        files: dict[str, str] = data.get("files", {})
+        files: dict[str, str] = data.get("files", {}) if isinstance(data, dict) else data
         logger.info("[DATABASE NODE] Generated %d files:", len(files))
         for path in files.keys():
             logger.info("    - %s", path)
@@ -88,8 +57,9 @@ async def database_node(state: PipelineState) -> dict:
 
         return {
             "files": {**state.get("files", {}), **files},
+            "plan": plan,
             "current_agent": "database",
-            "agent_status": {"database": "passed"},
+            "agent_status": {**state.get("agent_status", {}), "database": "passed"},
         }
 
     except Exception as e:

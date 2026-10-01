@@ -34,12 +34,33 @@ def _load_from_disk(run_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _serialize_for_json(obj: Any) -> Any:
+    """Strip non-JSON-serializable objects (e.g. Pydantic models) before saving."""
+    if isinstance(obj, dict):
+        return {k: _serialize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_serialize_for_json(item) for item in obj]
+    # Pydantic v2: .model_dump() ; Pydantic v1: .dict()
+    if hasattr(obj, "model_dump"):
+        return _serialize_for_json(obj.model_dump())
+    if hasattr(obj, "dict"):
+        return _serialize_for_json(obj.dict())
+    if isinstance(obj, (str, int, float, bool, type(None))):
+        return obj
+    # Objects with __str__: serialize to string as last resort
+    try:
+        return str(obj)
+    except Exception:
+        return None
+
+
 def _save_to_disk(run_id: str, state: dict[str, Any]) -> None:
     path = _state_file(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError as e:
+        clean = _serialize_for_json(state)
+        path.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, TypeError) as e:
         logger.warning("[StateManager] Failed to save %s: %s", run_id, e)
 
 

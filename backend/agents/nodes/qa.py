@@ -1,13 +1,12 @@
 """QA agent node — analyzes build results and provides feedback."""
 
-import json
 import logging
-import re
 import time
 from pathlib import Path
 
 from backend.agents.llm import call_llm
-from backend.graph.state import PipelineState
+from backend.agents.parse_utils import parse_llm_response
+from backend.graph.state import PipelineState, QAResult
 
 logger = logging.getLogger("backend.agents.nodes.qa")
 
@@ -24,30 +23,31 @@ async def qa_node(state: PipelineState) -> dict:
     logger.info("[QA NODE] Starting execution - run_id=%s", run_id)
 
     files = state.get("files", {})
-    qa_result = state.get("qa_result")
+    # Build info injected by pipeline AFTER build completes (E2B runs before QA)
+    build_success = state.get("_build_success", False)
+    build_output_from_sandbox = state.get("_build_output", "")
 
     prompt_path = Path(__file__).parent.parent.parent.parent / "prompts" / "qa.txt"
     system_prompt = prompt_path.read_text()
     logger.info("[QA NODE] Loaded prompt from: %s", prompt_path)
 
-    # Build summary of generated files
     file_summary = "\n".join(f"- {path}" for path in files.keys())
     logger.info("[QA NODE] Files to analyze: %d", len(files))
 
-    build_info = ""
-    if qa_result:
+    # Build info comes from pipeline (injected after E2B sandbox runs)
+    if build_output_from_sandbox:
         build_info = (
-            f"Build Success: {qa_result.build_success}\n"
-            f"Build Output: {qa_result.build_output[:500]}\n"
-            f"Error: {qa_result.error or 'None'}\n"
+            f"Build Success: {build_success}\n"
+            f"Build Output:\n{build_output_from_sandbox[:1000]}\n"
         )
-        logger.info("[QA NODE] Build info available: success=%s", qa_result.build_success)
+        logger.info("[QA NODE] Build info from sandbox: success=%s, output_len=%d",
+                    build_success, len(build_output_from_sandbox))
     else:
-        logger.info("[QA NODE] No build info yet")
+        build_info = ""
 
     user_prompt = (
         f"Generated files:\n{file_summary or '(none yet)'}\n\n"
-        f"Build results:\n{build_info or '(build not yet run)'}\n\n"
+        f"Build results from E2B sandbox:\n{build_info or '(build not yet run)'}\n\n"
         "Analyze the generated code and build results. Return a JSON object with:\n"
         "- build_success (boolean)\n"
         "- build_output (string with key log lines, max 500 chars)\n"
@@ -57,44 +57,12 @@ async def qa_node(state: PipelineState) -> dict:
     logger.info("[QA NODE] User prompt prepared, length: %d chars", len(user_prompt))
 
     try:
-        result = await call_llm(
-            system_prompt, user_prompt, response_format={"type": "json_object"}
-        )
+        result = await call_llm(system_prompt, user_prompt)
         logger.info("[QA NODE] LLM response received, length: %d chars", len(result))
 
-        def _fix_truncated(text):
-            depth, in_str, esc, end = 0, False, False, -1
-            for i, ch in enumerate(text):
-                if esc: esc = False; continue
-                if ch == "\\" and in_str: esc = True; continue
-                if ch == '"' and not esc: in_str = not in_str; continue
-                if in_str: continue
-                if ch in "{[": depth += 1
-                elif ch in "}]":
-                    depth -= 1
-                    if depth == 0: end = i + 1; break
-            if end > 0:
-                try: return json.loads(text[:end])
-                except: pass
-            return None
-
-        data = None
-        try: data = json.loads(result)
-        except: pass
-        if data is None:
-            m = re.search(r"```json\s*(.*?)\s*```", result, re.DOTALL)
-            if m:
-                try: data = json.loads(m.group(1))
-                except: pass
-        if data is None:
-            m = re.search(r"```json\s*(.*)", result, re.DOTALL)
-            if m: data = _fix_truncated(m.group(1))
-        if data is None:
-            data = _fix_truncated(result)
+        data = parse_llm_response(result, json_key="qa")
         if data is None:
             raise ValueError(f"Failed to parse QA response: {result[:300]}")
-
-        from backend.graph.state import QAResult
 
         qa = QAResult(
             build_success=data.get("build_success", False),
@@ -114,7 +82,7 @@ async def qa_node(state: PipelineState) -> dict:
         return {
             "qa_result": qa,
             "current_agent": "qa",
-            "agent_status": {"qa": "passed"},
+            "agent_status": {**state.get("agent_status", {}), "qa": "passed"},
         }
 
     except Exception as e:

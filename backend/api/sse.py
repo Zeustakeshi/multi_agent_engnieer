@@ -41,13 +41,23 @@ async def broadcast(run_id: str, event: dict[str, Any]) -> None:
 
 
 async def event_generator(run_id: str):
-    """Yield SSE-formatted events for a run."""
+    """Yield SSE-formatted events for a run.
+
+    On terminal status (completed/failed/cancelled), yield the final event AND
+    keep connection open for 3 more seconds so the client can process it
+    before closing. This prevents the race condition where the frontend
+    stays stuck in 'Generating' state because the SSE connection closed
+    before the browser processed the terminal event.
+    """
+    import asyncio
     queue = await add_connection(run_id)
     try:
         while True:
             event = await queue.get()
             yield f"data: {json.dumps(event)}\n\n"
             if event.get("status") in ("completed", "failed", "cancelled"):
+                # Keep connection alive 3s so client can process final event
+                await asyncio.sleep(3.0)
                 break
     finally:
         await remove_connection(run_id)

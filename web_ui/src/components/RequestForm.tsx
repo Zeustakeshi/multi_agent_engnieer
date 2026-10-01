@@ -2,11 +2,12 @@ import { useState } from "react";
 import { SendHorizontal, Loader2, Clock } from "lucide-react";
 
 interface Props {
-  onRunStarted: (runId: string) => void;
+  onRunStarted: (runId: string | null, request: string) => void;
+  initialRequest?: string;
 }
 
-export default function RequestForm({ onRunStarted }: Props) {
-  const [request, setRequest] = useState("");
+export default function RequestForm({ onRunStarted, initialRequest = "" }: Props) {
+  const [request, setRequest] = useState(initialRequest);
   const [submitting, setSubmitting] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,10 +35,17 @@ export default function RequestForm({ onRunStarted }: Props) {
 
       const data = await res.json();
       setRunId(data.run_id);
-      onRunStarted(data.run_id);
+      onRunStarted(data.run_id, request.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
       setSubmitting(false);
+    }
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && canSubmit) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
     }
   }
 
@@ -57,8 +65,12 @@ export default function RequestForm({ onRunStarted }: Props) {
           placeholder="Describe the website you want (e.g. pages, purpose, key features)…"
           value={request}
           onChange={(e) => setRequest(e.target.value)}
+          onKeyDown={handleKeyDown}
           disabled={submitting}
         />
+        <p className="text-xs text-zinc-400 -mt-3">
+          Press <kbd className="px-1 py-0.5 bg-zinc-100 border border-zinc-300 rounded text-[10px] font-mono">Enter</kbd> to submit, <kbd className="px-1 py-0.5 bg-zinc-100 border border-zinc-300 rounded text-[10px] font-mono">Shift+Enter</kbd> for new line
+        </p>
 
         {runId && submitting && (
           <div className="p-3 bg-blue-50 border border-blue-200 rounded-md">

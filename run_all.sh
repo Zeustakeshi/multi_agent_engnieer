@@ -9,6 +9,7 @@ echo "======================================"
 echo ""
 echo "[1/2] Starting Backend (port 8000)..."
 export PYTHONPATH="."
+export NO_COLOR="1"
 uvicorn backend.main:app --reload --port 8000 &
 BACKEND_PID=$!
 

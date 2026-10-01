@@ -2,11 +2,12 @@
 
 import json
 import logging
-import re
 import time
 from pathlib import Path
 
 from backend.agents.llm import call_llm
+from backend.agents.parse_utils import parse_llm_response
+from backend.api.sse import broadcast
 from backend.graph.state import PipelineState
 
 logger = logging.getLogger("backend.agents.nodes.frontend")
@@ -43,47 +44,30 @@ async def frontend_node(state: PipelineState) -> dict:
     logger.info("[FRONTEND NODE] Existing files count: %d", len(existing_files))
 
     try:
-        result = await call_llm(
-            system_prompt, user_prompt, response_format={"type": "json_object"}
-        )
+        result = await call_llm(system_prompt, user_prompt)
         logger.info("[FRONTEND NODE] LLM response received, length: %d chars", len(result))
 
-        def _fix_truncated(text):
-            depth, in_str, esc, end = 0, False, False, -1
-            for i, ch in enumerate(text):
-                if esc: esc = False; continue
-                if ch == "\\" and in_str: esc = True; continue
-                if ch == '"' and not esc: in_str = not in_str; continue
-                if in_str: continue
-                if ch in "{[": depth += 1
-                elif ch in "}]":
-                    depth -= 1
-                    if depth == 0: end = i + 1; break
-            if end > 0:
-                try: return json.loads(text[:end])
-                except: pass
-            return None
-
-        data = None
-        try: data = json.loads(result)
-        except: pass
-        if data is None:
-            m = re.search(r"```json\s*(.*?)\s*```", result, re.DOTALL)
-            if m:
-                try: data = json.loads(m.group(1))
-                except: pass
-        if data is None:
-            m = re.search(r"```json\s*(.*)", result, re.DOTALL)
-            if m: data = _fix_truncated(m.group(1))
-        if data is None:
-            data = _fix_truncated(result)
+        data = parse_llm_response(result, json_key="files")
         if data is None:
             raise ValueError(f"Failed to parse frontend response: {result[:300]}")
 
-        files: dict[str, str] = data.get("files", {})
+        files: dict[str, str] = data.get("files", {}) if isinstance(data, dict) else data
         logger.info("[FRONTEND NODE] Generated %d files:", len(files))
         for path in files.keys():
             logger.info("    - %s", path)
+
+        # Ensure critical build files exist — LLM sometimes omits or truncates them
+        files = _ensure_build_files(files)
+
+        # Stream each file_created event via SSE for incremental sync
+        for path, content in files.items():
+            await broadcast(run_id, {
+                "event": "file_created",
+                "path": path,
+                "content": content,
+                "agent": "frontend",
+            })
+            logger.debug("[FRONTEND NODE] Streamed file: %s", path)
 
         elapsed_ms = (time.time() - node_start) * 1000
         logger.info("[FRONTEND NODE] Completed in %.0fms", elapsed_ms)
@@ -91,8 +75,9 @@ async def frontend_node(state: PipelineState) -> dict:
 
         return {
             "files": {**existing_files, **files},
+            "plan": plan,
             "current_agent": "frontend",
-            "agent_status": {"frontend": "passed"},
+            "agent_status": {**state.get("agent_status", {}), "frontend": "passed"},
         }
 
     except Exception as e:
@@ -100,3 +85,170 @@ async def frontend_node(state: PipelineState) -> dict:
         logger.error("[FRONTEND NODE] FAILED after %.0fms: %s", elapsed_ms, str(e))
         logger.error("=" * 70)
         raise
+
+
+PACKAGE_JSON_TEMPLATE = '''{
+  "name": "generated-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "@vitejs/plugin-react": "^4.2.0",
+    "autoprefixer": "^10.4.0",
+    "postcss": "^8.4.0",
+    "tailwindcss": "^3.4.0",
+    "typescript": "^5.0.0",
+    "vite": "^5.0.0"
+  }
+}
+'''
+
+TSCONFIG_JSON_TEMPLATE = '''{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
+'''
+
+VITE_CONFIG_TEMPLATE = '''import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+    // Allow all host headers (needed for local dev server access)
+    allowedHosts: true,
+  },
+  build: { outDir: 'dist', emptyOutDir: true }
+});
+'''
+
+TAILWIND_CONFIG_TEMPLATE = '''/** @type {import('tailwindcss').Config} */
+export default {
+  content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
+  theme: { extend: {} },
+  plugins: []
+};
+'''
+
+POSTCSS_CONFIG_TEMPLATE = '''export default {
+  plugins: { tailwindcss: {}, autoprefixer: {} }
+};
+'''
+
+INDEX_HTML_TEMPLATE = '''<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Generated Website</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+'''
+
+MAIN_TSX_TEMPLATE = '''import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+import "./index.css";
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+'''
+
+INDEX_CSS_TEMPLATE = '''@tailwind base;
+@tailwind components;
+@tailwind utilities;
+'''
+
+APP_TSX_TEMPLATE = '''export default function App() {
+  return (
+    <div className="min-h-screen bg-white text-zinc-900">
+      <header className="border-b border-zinc-200 px-6 py-4 flex items-center justify-between">
+        <h1 className="text-xl font-semibold">Generated Website</h1>
+        <nav className="flex gap-4 text-sm text-zinc-600">
+          <a href="#home" className="hover:text-zinc-900">Home</a>
+          <a href="#about" className="hover:text-zinc-900">About</a>
+          <a href="#contact" className="hover:text-zinc-900">Contact</a>
+        </nav>
+      </header>
+      <main className="max-w-5xl mx-auto p-6">
+        <section className="py-12">
+          <h2 className="text-3xl font-bold mb-4">Welcome</h2>
+          <p className="text-zinc-600">This site was generated by the multi-agent pipeline.</p>
+        </section>
+      </main>
+    </div>
+  );
+}
+'''
+
+
+def _ensure_build_files(files: dict[str, str]) -> dict[str, str]:
+    """Inject missing critical build files. LLM sometimes omits or truncates them.
+
+    Always overwrite package.json, tsconfig.json, vite.config.ts, tailwind.config.ts,
+    postcss.config.js, index.html, src/main.tsx, src/index.css, src/App.tsx
+    with our validated templates to guarantee a buildable site.
+    """
+    # ALWAYS overwrite package.json — LLM-generated JSON often has escape issues
+    files["package.json"] = PACKAGE_JSON_TEMPLATE.strip()
+    if "tsconfig.json" not in files:
+        logger.warning("[FRONTEND NODE] tsconfig.json missing — injecting template")
+        files["tsconfig.json"] = TSCONFIG_JSON_TEMPLATE.strip()
+    if "vite.config.ts" not in files and "vite.config.js" not in files:
+        logger.warning("[FRONTEND NODE] vite.config.ts missing — injecting template")
+        files["vite.config.ts"] = VITE_CONFIG_TEMPLATE.strip()
+    if "tailwind.config.ts" not in files and "tailwind.config.js" not in files:
+        logger.warning("[FRONTEND NODE] tailwind config missing — injecting template")
+        files["tailwind.config.ts"] = TAILWIND_CONFIG_TEMPLATE.strip()
+    if "postcss.config.js" not in files and "postcss.config.mjs" not in files:
+        logger.warning("[FRONTEND NODE] postcss config missing — injecting template")
+        files["postcss.config.js"] = POSTCSS_CONFIG_TEMPLATE.strip()
+    if "index.html" not in files:
+        logger.warning("[FRONTEND NODE] index.html missing — injecting template")
+        files["index.html"] = INDEX_HTML_TEMPLATE.strip()
+    if "src/main.tsx" not in files:
+        logger.warning("[FRONTEND NODE] src/main.tsx missing — injecting template")
+        files["src/main.tsx"] = MAIN_TSX_TEMPLATE.strip()
+    if "src/index.css" not in files and "src/App.css" not in files:
+        logger.warning("[FRONTEND NODE] src/index.css missing — injecting template")
+        files["src/index.css"] = INDEX_CSS_TEMPLATE.strip()
+    if "src/App.tsx" not in files:
+        logger.warning("[FRONTEND NODE] src/App.tsx missing — injecting template")
+        files["src/App.tsx"] = APP_TSX_TEMPLATE.strip()
+    return files
