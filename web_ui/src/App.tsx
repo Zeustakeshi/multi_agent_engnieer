@@ -17,6 +17,7 @@ export interface PipelineEvent {
   run_id?: string;
   event?: string;
   path?: string;
+  message?: string;
   content?: string;
   agent_status?: Record<string, string>;
 }
@@ -47,6 +48,8 @@ export default function App() {
     try { return localStorage.getItem(LAST_RUN_KEY); } catch { return null; }
   });
   const [events, setEvents] = useState<PipelineEvent>({ status: "idle" });
+  // Tăng lên để theo dõi lại một run đã dừng rồi được chạy tiếp
+  const [watchKey, setWatchKey] = useState(0);
   const [modifications, setModifications] = useState("");
   const [generatedFiles, setGeneratedFiles] = useState<Record<string, string>>({});
   const [lastRequest, setLastRequest] = useState<string>(() => {
@@ -90,6 +93,7 @@ export default function App() {
             qa_result: state.qa_result,
             preview_url: state.preview_url,
             agent_status: state.agent_status,
+            error: state.error ?? undefined,
             awaiting_review: state.status === "awaiting_review" ? true : (state.status === "running" ? prev.awaiting_review : false),
           }));
           if (state.files) {
@@ -110,9 +114,9 @@ export default function App() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [runId]);
+  }, [runId, watchKey]);
 
-  useSSE(runId, handleEvent);
+  useSSE(runId, handleEvent, watchKey);
 
   const handleRunStarted = useCallback((id: string | null, request: string) => {
     setRunId(id);
@@ -124,6 +128,23 @@ export default function App() {
       if (request) localStorage.setItem(LAST_REQUEST_KEY, request);
     } catch {}
   }, []);
+
+  // Sandbox E2B có thời hạn; chạy lại các file đã lưu trên sandbox mới.
+  const handleRestartPreview = useCallback(async () => {
+    // Run bị lỗi thì chạy tiếp từ agent lỗi, phần đã xong được giữ lại.
+    const failed = events.status === "failed";
+    const r = await fetch(`/api/runs/${runId}/${failed ? "continue" : "preview"}`, { method: "POST" });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "Không chạy lại được");
+    if (failed) {
+      setEvents((prev) => ({
+        ...prev, status: "running", error: undefined, qa_result: undefined, agent_status: data.agent_status,
+      }));
+      setWatchKey((k) => k + 1);
+    } else {
+      setEvents((prev) => ({ ...prev, ...data }));
+    }
+  }, [runId, events.status]);
 
   return (
     <div className="min-h-screen bg-white text-zinc-900">
@@ -191,7 +212,7 @@ export default function App() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 p-6">
         <div className="space-y-6">
-          <RequestForm onRunStarted={handleRunStarted} initialRequest={lastRequest} />
+          <RequestForm onRunStarted={handleRunStarted} initialRequest={lastRequest} runStatus={events.status} />
           <AgentTracker agents={agentOrder} currentEvent={events} generatedFiles={generatedFiles} />
         </div>
 
@@ -211,7 +232,9 @@ export default function App() {
               qaResult={events.qa_result}
               previewUrl={events.preview_url}
               status={events.status}
+              error={events.error}
               agentStatus={events.agent_status}
+              onRestart={handleRestartPreview}
             />
         </div>
       </div>

@@ -1,6 +1,7 @@
 """Planner agent node — decomposes user request into a structured plan."""
 
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -16,6 +17,7 @@ except ImportError:
     broadcast = None
 
 MAX_RETRIES = 2
+MAX_PAGES = 5
 
 
 async def planner_node(state: PipelineState) -> dict:
@@ -99,7 +101,14 @@ async def planner_node(state: PipelineState) -> dict:
             f"Failed to parse planner response after {MAX_RETRIES + 1} attempts: {raw_response[:500]}"
         )
 
-    pages = plan_data.get("pages", [])
+    # Giữ website nhỏ để chạy được với hạn mức token miễn phí; "/" luôn phải có.
+    pages = [
+        {**p, "route": re.sub(r":(\w+)", r"[\1]", p.get("route") or "/")}
+        for p in plan_data.get("pages", [])
+    ]
+    if not any(p["route"] == "/" for p in pages):
+        pages.insert(0, {"name": "Home", "route": "/", "components": []})
+    pages = pages[:MAX_PAGES]
     endpoints = plan_data.get("endpoints", [])
     schema = plan_data.get("schema", {})
 

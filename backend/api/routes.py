@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-import os
+import re
 import tempfile
 import uuid
 from pathlib import Path
@@ -12,14 +12,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.api.sse import broadcast, event_generator
 from backend.api.state_manager import init_run, get_run, update_run, list_runs
-from backend.api.hitl import HITLManager
 
-# Use E2B cloud sandbox (requires E2B_API_KEY in .env)
-# To switch to local sandbox (no cloud needed), comment out E2B and uncomment local.
-from backend.sandbox.e2b_client import get_sandbox_client, shutdown_sandbox
-
-# # Local sandbox (runs npm dev server on localhost — no cloud needed)
-# from backend.sandbox.local_sandbox import get_sandbox_client, shutdown_sandbox
+from backend.graph.state import QAResult
+from backend.sandbox.e2b_client import get_sandbox_client, trim_sandboxes
+from backend.sandbox.nextjs_template import DEMO_FILES, has_home_page, with_nextjs_base
 from backend.agents.exporter import export_agent_card, normalize_filename
 from backend.agents.importer import copy_and_register_agent
 from backend.agents.registry import load_registry
@@ -28,6 +24,78 @@ from backend.agents.validation import classify_risk, validate_agent_card
 logger = logging.getLogger("backend.api.routes")
 
 router = APIRouter()
+
+
+# ─── Sandbox preview ──────────────────────────────────────────────────────────
+
+MAX_REPAIR_ROUNDS = 2
+
+
+async def _check_and_repair(client, plan, files: dict[str, str], progress) -> str:
+    """Mở thử từng trang và API, nhờ AI sửa file lỗi. Sửa trực tiếp vào `files`.
+
+    Trả về mô tả những đường dẫn vẫn còn lỗi, hoặc chuỗi rỗng.
+    """
+    from backend.agents.repair import repair
+
+    # Đường dẫn động ([id]) cần dữ liệu thật nên mở thử với id "1".
+    paths = [re.sub(r"\[\w+\]", "1", p["route"]) for p in plan.pages]
+    paths += [
+        e["path"] for e in plan.endpoints
+        if str(e.get("method", "GET")).upper() == "GET"
+        and str(e.get("path", "")).startswith("/api/") and not re.search(r"[\[:{]", e["path"])
+    ]
+    await progress("Đang mở thử từng trang...")
+    errors = await client.check(paths)
+    for round_no in range(1, MAX_REPAIR_ROUNDS + 1):
+        if not errors:
+            return ""
+        await progress(f"AI đang sửa lỗi ở {', '.join(errors)} (lần {round_no})...")
+        try:
+            fixed = await repair(errors, files)
+        except Exception as e:
+            logger.warning("Repair stopped: %s", e)
+            break
+        merged = with_nextjs_base({**files, **fixed})
+        fixed = {p: c for p, c in merged.items() if files.get(p) != c}
+        if not fixed:
+            break
+        files.update(fixed)
+        await client.write_files(fixed)
+        errors = await client.check(list(errors))
+    return "\n\n".join(f"{path} còn lỗi: {error[-600:]}" for path, error in errors.items())
+
+
+async def _deploy_preview(run_id: str, files: dict[str, str], plan=None) -> tuple[str | None, str]:
+    """Đưa file lên E2B và chạy. Trả về (preview_url, log); preview_url là None nếu lỗi.
+
+    Có `plan` thì mở thử từng trang và cho AI sửa lỗi, cập nhật vào `files`.
+    """
+    async def progress(message: str) -> None:
+        await broadcast(run_id, {"agent": "sandbox", "status": "running", "message": message})
+
+    try:
+        await trim_sandboxes(keep_run_id=run_id)
+        client = get_sandbox_client(run_id)
+        url, log = await client.deploy(files, on_progress=progress)
+        if plan is not None:
+            log = await _check_and_repair(client, plan, files, progress) or log
+        home_error = (await client.check(["/"])).get("/")
+        return (None, home_error) if home_error else (url, log)
+    except Exception as e:
+        logger.exception("[%s] E2B sandbox error: %s", run_id, e)
+        return None, str(e)
+
+
+def _with_real_build_result(qa: QAResult | None, preview_url: str | None, log: str) -> QAResult:
+    """Trạng thái build lấy từ sandbox, không lấy theo nhận định của LLM."""
+    if preview_url:
+        return QAResult(build_success=True, build_output=qa.build_output if qa else log[-500:])
+    return QAResult(
+        build_success=False,
+        build_output=log[-2000:],
+        error=(qa.error if qa else None) or "Website không chạy được trong sandbox",
+    )
 
 
 # ─── Runs ─────────────────────────────────────────────────────────────────────
@@ -78,6 +146,42 @@ async def create_run(request: dict) -> JSONResponse:
     return JSONResponse({"run_id": run_id, "status": "running"})
 
 
+@router.post("/runs/demo")
+async def create_demo_run() -> JSONResponse:
+    """Chạy trang mẫu Next.js trên E2B, không gọi LLM. Dùng để kiểm tra khâu xem trước."""
+    run_id = str(uuid.uuid4())
+    init_run(run_id, "Trang mẫu Next.js (không dùng AI)")
+    update_run(run_id, files=DEMO_FILES)
+    asyncio.create_task(_run_demo_background(run_id))
+    return JSONResponse({"run_id": run_id, "status": "running"})
+
+
+async def _run_demo_background(run_id: str) -> None:
+    result = await _refresh_preview(run_id, DEMO_FILES)
+    await broadcast(run_id, {**result, "files": DEMO_FILES})
+
+
+async def _refresh_preview(run_id: str, files: dict[str, str]) -> dict:
+    """Chạy file trên sandbox mới rồi lưu kết quả vào run."""
+    preview_url, log = await _deploy_preview(run_id, files)
+    qa = _with_real_build_result(None, preview_url, log)
+    update_run(run_id, status="completed", files=files, qa_result=qa, preview_url=preview_url)
+    return {"status": "completed", "preview_url": preview_url, "qa_result": qa.model_dump()}
+
+
+@router.post("/runs/{run_id}/preview")
+async def restart_preview(run_id: str) -> JSONResponse:
+    """Mở lại bản xem trước từ file đã lưu, dùng khi sandbox đã hết thời gian sống."""
+    state = get_run(run_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if state.get("status") not in ("completed", "failed"):
+        raise HTTPException(status_code=409, detail="Run đang chạy, chưa thể mở lại bản xem trước")
+    if not has_home_page(state.get("files") or {}):
+        raise HTTPException(status_code=400, detail="Run này chưa có trang giao diện nào để chạy")
+    return JSONResponse(await _refresh_preview(run_id, with_nextjs_base(state["files"])))
+
+
 async def _run_pipeline_background(run_id: str, user_request: str) -> None:
     """Run the 5-agent pipeline + E2B sandbox.
 
@@ -87,7 +191,6 @@ async def _run_pipeline_background(run_id: str, user_request: str) -> None:
     logger.info("=" * 70)
     logger.info(">>> Pipeline STARTED — run_id=%s", run_id)
     logger.info(">>> Path: planner → HITL → database → backend → frontend → qa → E2B")
-    hitl = HITLManager()
 
     from backend.agents.nodes.planner import planner_node
     from backend.graph.state import PipelineState
@@ -125,8 +228,6 @@ async def _run_pipeline_background(run_id: str, user_request: str) -> None:
         if state.get("awaiting_review"):
             plan = state.get("plan")
             plan_dict = plan.model_dump() if hasattr(plan, "model_dump") else {}
-            await hitl.pause_for_review(run_id, plan_dict)
-
             await broadcast(run_id, {
                 "agent": "planner",
                 "status": "completed",
@@ -136,106 +237,7 @@ async def _run_pipeline_background(run_id: str, user_request: str) -> None:
             })
             update_run(run_id, plan=plan_dict, status="awaiting_review")
 
-            # Wait for user
-            review = await hitl.wait_for_approval(run_id)
-            if review.get("status") == "rejected":
-                await broadcast(run_id, {"status": "cancelled", "error": "User rejected the plan"})
-                update_run(run_id, status="cancelled")
-                return
-
-            await broadcast(run_id, {"status": "approved", "message": "Plan approved, generating code..."})
-
-            # Import remaining agents
-            from backend.agents.nodes.database import database_node
-            from backend.agents.nodes.backend import backend_node
-            from backend.agents.nodes.frontend import frontend_node
-            from backend.agents.nodes.qa import qa_node
-
-            state["agent_status"]["planner"] = "passed"
-
-            # Database
-            await broadcast(run_id, {"agent": "database", "status": "running", "message": "Generating database schema..."})
-            state = await database_node(state)
-            state["agent_status"]["database"] = "passed"
-            update_run(run_id, files=state.get("files", {}), agent_status=state["agent_status"])
-
-            # Backend
-            await broadcast(run_id, {"agent": "backend", "status": "running", "message": "Generating API routes..."})
-            state = await backend_node(state)
-            state["agent_status"]["backend"] = "passed"
-            update_run(run_id, files=state.get("files", {}), agent_status=state["agent_status"])
-
-            # Frontend
-            await broadcast(run_id, {"agent": "frontend", "status": "running", "message": "Generating pages and components..."})
-            try:
-                state = await frontend_node(state)
-                state["agent_status"]["frontend"] = "passed"
-                update_run(run_id, files=state.get("files", {}), agent_status=state["agent_status"])
-            except Exception as fe_err:
-                logger.error("[%s] frontend node failed: %s", run_id, fe_err)
-                # Don't continue if frontend failed — we need files to build
-                raise
-
-            # E2B sandbox — upload + build FIRST, then QA analyzes the result
-            sandbox_client = get_sandbox_client()
-            preview_url: str | None = None
-            build_success = False
-            build_output = ""
-
-            try:
-                frontend_files = state.get("files", {})
-                await broadcast(run_id, {"agent": "sandbox", "status": "running", "message": "Uploading files to sandbox..."})
-                for path, content in frontend_files.items():
-                    await sandbox_client.upload_file(path, content)
-                    await broadcast(run_id, {
-                        "event": "file_uploaded",
-                        "path": path,
-                        "agent": "sandbox",
-                    })
-
-                await broadcast(run_id, {"agent": "sandbox", "status": "running", "message": "Building website..."})
-                build_success, build_output = await sandbox_client.install_and_build()
-
-                preview_url = await sandbox_client.serve()
-                logger.info("[ROUTES] >>> Sandbox ready at: %s", preview_url)
-            except Exception as e:
-                logger.exception("[%s] E2B sandbox error: %s", run_id, e)
-                build_output = str(e)
-            # NOTE: Do NOT shutdown sandbox here! We need it alive for the user to preview.
-            # Shutdown will happen via /runs/{run_id}/shutdown endpoint or after timeout.
-
-            # QA — runs AFTER build so it can analyze real build results
-            # Pass build info into state so QA prompt can see the results
-            state["_build_success"] = build_success
-            state["_build_output"] = build_output
-            await broadcast(run_id, {"agent": "qa", "status": "running", "message": "Analyzing build results..."})
-            state = await qa_node(state)
-            state["agent_status"]["qa"] = "passed"
-
-            # Override QA result if build failed (QA might not have noticed)
-            if not build_success:
-                from backend.graph.state import QAResult
-                existing = state.get("qa_result")
-                state["qa_result"] = QAResult(
-                    build_success=False,
-                    build_output=build_output[:500] if build_output else "",
-                    error=existing.error if existing else "Build failed in E2B sandbox",
-                )
-
-            await broadcast(run_id, {
-                "status": "completed",
-                "files": state.get("files", {}),
-                "qa_result": state.get("qa_result").model_dump() if state.get("qa_result") else None,
-                "preview_url": preview_url,
-                "agent_status": state.get("agent_status"),
-            })
-            logger.info("[ROUTES] >>> BROADCAST preview_url: %s", preview_url)
-            update_run(run_id,
-                status="completed",
-                files=state.get("files", {}),
-                qa_result=state.get("qa_result"),
-                preview_url=preview_url,
-            )
+            # Dừng ở đây; POST /runs/{run_id}/approve chạy tiếp bằng _continue_pipeline.
         else:
             # No HITL — run all agents (future use)
             logger.info("[%s] No HITL needed — full pipeline mode not yet implemented", run_id)
@@ -325,7 +327,7 @@ async def continue_pipeline(run_id: str, background_tasks: BackgroundTasks) -> J
     if state is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    if state.get("status") in ("completed", "cancelled", "failed"):
+    if state.get("status") in ("completed", "cancelled"):
         raise HTTPException(status_code=400, detail=f"Cannot continue run with status '{state.get('status')}'")
 
     # Already fully done?
@@ -348,7 +350,10 @@ async def continue_pipeline(run_id: str, background_tasks: BackgroundTasks) -> J
     if agent_status.get("qa") == "passed":
         raise HTTPException(status_code=400, detail="Pipeline already completed")
 
-    update_run(run_id, status="approved", agent_status=agent_status)
+    if not state.get("plan"):
+        raise HTTPException(status_code=400, detail="Run này chưa có kế hoạch, hãy tạo run mới")
+
+    update_run(run_id, status="approved", agent_status=agent_status, error=None, qa_result=None)
 
     from backend.graph.state import Plan
     plan = Plan(**state.get("plan", {})) if state.get("plan") else None
@@ -382,73 +387,37 @@ async def _continue_pipeline(
         "error": None,
         "retry_count": 0,
         "current_agent": None,
-        "agent_status": dict(agent_status),
+        "agent_status": {**agent_status, "planner": "passed"},
         "awaiting_review": False,
         "plan_approved": True,
         "plan_modifications": None,
     }
 
     try:
-        # Database — if fails but files exist, skip
-        if run_state["agent_status"].get("database") != "passed":
+        # Mỗi agent lưu kết quả ngay khi xong. Agent lỗi thì dừng và báo lỗi;
+        # POST /runs/{run_id}/continue chạy tiếp từ agent đó.
+        for role, node, message in (
+            ("database", database_node, "Đang tạo dữ liệu mẫu..."),
+            ("backend", backend_node, "Đang viết API..."),
+            ("frontend", frontend_node, "Đang viết giao diện..."),
+        ):
+            if run_state["agent_status"].get(role) == "passed":
+                continue
+            await broadcast(run_id, {"agent": role, "status": "running", "message": message})
             try:
-                await broadcast(run_id, {"agent": "database", "status": "running", "message": "Generating database schema..."})
-                run_state = await database_node(run_state)
-                run_state["agent_status"]["database"] = "passed"
-                update_run(run_id, files=run_state.get("files", {}), agent_status=run_state["agent_status"])
-            except Exception as db_err:
-                logger.warning("[%s] database node failed (continuing): %s", run_id, db_err)
-                if not run_state.get("files"):
-                    raise
+                run_state = {**run_state, **await node(run_state)}
+            except Exception:
+                run_state["agent_status"][role] = "failed"
+                update_run(run_id, files=run_state["files"], agent_status=run_state["agent_status"])
+                raise
+            run_state["agent_status"][role] = "passed"
+            update_run(run_id, files=run_state["files"], agent_status=run_state["agent_status"])
 
-        # Backend — if fails but files exist, skip
-        if run_state["agent_status"].get("backend") != "passed":
-            try:
-                await broadcast(run_id, {"agent": "backend", "status": "running", "message": "Generating API routes..."})
-                run_state = await backend_node(run_state)
-                run_state["agent_status"]["backend"] = "passed"
-                update_run(run_id, files=run_state.get("files", {}), agent_status=run_state["agent_status"])
-            except Exception as be_err:
-                logger.warning("[%s] backend node failed (continuing): %s", run_id, be_err)
-                if not run_state.get("files"):
-                    raise
-
-        # Frontend — if fails but files exist, skip
-        # Always re-run if files is empty (resume after crash mid-frontend)
-        frontend_done = run_state["agent_status"].get("frontend") == "passed" and run_state.get("files")
-        if not frontend_done:
-            try:
-                await broadcast(run_id, {"agent": "frontend", "status": "running", "message": "Generating pages and components..."})
-                run_state = await frontend_node(run_state)
-                run_state["agent_status"]["frontend"] = "passed"
-                update_run(run_id, files=run_state.get("files", {}), agent_status=run_state["agent_status"])
-            except Exception as fe_err:
-                logger.warning("[%s] frontend node failed (continuing with existing files): %s", run_id, fe_err)
-                # Continue with what we have
-
-        # E2B sandbox — upload + build FIRST, then QA analyzes
-        sandbox_client = get_sandbox_client()
-        preview_url: str | None = None
-        build_ok = False
-        build_out = ""
-
-        try:
-            await broadcast(run_id, {"agent": "sandbox", "status": "running", "message": "Uploading files to sandbox..."})
-            for path, content in run_state.get("files", {}).items():
-                await sandbox_client.upload_file(path, content)
-                await broadcast(run_id, {
-                    "event": "file_uploaded",
-                    "path": path,
-                    "agent": "sandbox",
-                })
-            await broadcast(run_id, {"agent": "sandbox", "status": "running", "message": "Building website..."})
-            build_ok, build_out = await sandbox_client.install_and_build()
-            preview_url = await sandbox_client.serve()
-            logger.info("[ROUTES] >>> Sandbox ready at: %s", preview_url)
-        except Exception as e:
-            logger.exception("[%s] E2B error: %s", run_id, e)
-            build_out = str(e)
-        # NOTE: Do NOT shutdown sandbox here! Keep it alive for user preview.
+        # E2B sandbox — upload + run FIRST, then QA analyzes.
+        # with_nextjs_base bù package.json và cấu hình còn thiếu khi một agent lỗi.
+        run_state["files"] = with_nextjs_base(run_state.get("files", {}))
+        preview_url, build_out = await _deploy_preview(run_id, run_state["files"], plan)
+        build_ok = preview_url is not None
 
         # QA — runs AFTER build so it has real build results to analyze
         run_state["_build_success"] = build_ok
@@ -456,23 +425,14 @@ async def _continue_pipeline(
         if run_state["agent_status"].get("qa") != "passed":
             try:
                 await broadcast(run_id, {"agent": "qa", "status": "running", "message": "Analyzing build results..."})
-                run_state = await qa_node(run_state)
+                run_state = {**run_state, **await qa_node(run_state)}
             except Exception as qa_err:
                 logger.warning("[%s] QA failed (LLM unavailable): %s", run_id, qa_err)
-                from backend.graph.state import QAResult
                 run_state["qa_result"] = QAResult(build_success=build_ok, build_output=build_out[:500])
             run_state["agent_status"]["qa"] = "passed"
             update_run(run_id, qa_result=run_state.get("qa_result"), agent_status=run_state["agent_status"])
 
-        # Override QA result if build failed
-        if not build_ok:
-            from backend.graph.state import QAResult
-            existing = run_state.get("qa_result")
-            run_state["qa_result"] = QAResult(
-                build_success=False,
-                build_output=build_out[:500] if build_out else "",
-                error=existing.error if existing else "Build failed in E2B sandbox",
-            )
+        run_state["qa_result"] = _with_real_build_result(run_state.get("qa_result"), preview_url, build_out)
 
         await broadcast(run_id, {
             "status": "completed",
@@ -492,8 +452,10 @@ async def _continue_pipeline(
 
     except Exception as e:
         logger.exception("[%s] Pipeline FAILED: %s", run_id, e)
-        await broadcast(run_id, {"status": "failed", "error": str(e)})
         update_run(run_id, status="failed", error=str(e))
+        await broadcast(run_id, {
+            "status": "failed", "error": str(e), "agent_status": run_state["agent_status"],
+        })
 
 
 @router.post("/runs/{run_id}/approve")

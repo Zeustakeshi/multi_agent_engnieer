@@ -4,6 +4,10 @@
 $ErrorActionPreference = "Stop"
 $projectRoot = $PWD.Path
 
+# Use the project's own Python environment when setup_and_run.ps1 has created it
+$venv = "$env:LOCALAPPDATA\nckh-venv\Scripts"
+if (Test-Path "$venv\python.exe") { $env:PATH = "$venv;$env:PATH" }
+
 Write-Host "======================================" -ForegroundColor Cyan
 Write-Host "  Multi-Agent Website - Starting..." -ForegroundColor Cyan
 Write-Host "======================================" -ForegroundColor Cyan
@@ -14,7 +18,7 @@ Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$pr
 
 # Start Backend
 Write-Host "[2/2] Starting Backend (port 8000)..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$projectRoot'; `$env:PYTHONPATH='.'; `$env:NO_COLOR='1'; uvicorn 'backend.main:app' --reload --port 8000" -WindowStyle Normal
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$projectRoot'; `$env:PYTHONPATH='.'; `$env:NO_COLOR='1'; python -m uvicorn 'backend.main:app' --reload --port 8000" -WindowStyle Normal
 
 Write-Host "`n======================================" -ForegroundColor Green
 Write-Host "  Services are starting!" -ForegroundColor Green

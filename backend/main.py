@@ -27,10 +27,20 @@ uvicorn_access.setLevel(logging.WARNING)
 uvicorn_asgi = logging.getLogger("uvicorn.asgi")
 uvicorn_asgi.setLevel(logging.WARNING)
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="Multi-Agent Web Generator", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    from backend.sandbox.e2b_client import shutdown_sandboxes
+    await shutdown_sandboxes()
+
+
+app = FastAPI(title="Multi-Agent Web Generator", version="0.1.0", lifespan=lifespan)
 
 # CORS configuration for Web UI
 app.add_middleware(

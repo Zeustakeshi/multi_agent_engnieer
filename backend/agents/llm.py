@@ -4,7 +4,7 @@ Required env vars:
   OPENAI_API_KEY    — your API key
   OPENAI_BASE_URL  — e.g. https://api.openai.com/v1 (or any OpenAI-compatible endpoint)
   OPENAI_MODEL     — model name, e.g. gpt-4o, llama3.2, gemini-2.0-flash
-  LLM_TIMEOUT      — timeout in seconds (default: 120)
+  LLM_TIMEOUT      — timeout in seconds (default: 300)
   LLM_MAX_RETRIES — max retries on timeout (default: 2)
 
 Optional env vars (LangSmith tracing):
@@ -20,7 +20,8 @@ import time
 
 import httpx
 from dotenv import load_dotenv
-from openai import AsyncOpenAI, APIError, RateLimitError, APITimeoutError
+# Timeout lấy từ openai để luôn khớp thư viện HTTP mà bản openai đang dùng
+from openai import AsyncOpenAI, APIError, APIStatusError, RateLimitError, APITimeoutError, Timeout
 
 # LangSmith tracing (optional)
 try:
@@ -41,8 +42,35 @@ load_dotenv()
 _client: AsyncOpenAI | None = None
 
 # Timeout and retry config — read once at module load
-LLM_TIMEOUT: int = int(os.environ.get("LLM_TIMEOUT", "120"))
+LLM_TIMEOUT: int = int(os.environ.get("LLM_TIMEOUT", "300"))
 LLM_MAX_RETRIES: int = int(os.environ.get("LLM_MAX_RETRIES", "2"))
+
+# Số token tối đa cho một câu trả lời. Groq miễn phí chỉ cho 8.000 token/phút tính cả câu hỏi.
+MAX_TOKENS_GROQ = 5000
+MAX_TOKENS_DEFAULT = 16000
+
+
+def _model_options(model: str) -> dict:
+    """Giảm hoặc tắt phần "suy nghĩ": nó tính vào max_tokens nên làm code bị cắt."""
+    if "gpt-oss" in model:
+        return {"reasoning_effort": "low"}
+    if "nemotron" in model:
+        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    return {}
+
+
+# Chờ khi chạm giới hạn token/phút: tối đa bao lâu mỗi lần và bao nhiêu lần
+MAX_RATE_WAIT = 90
+MAX_RATE_WAITS = 6
+
+
+def _rate_limit_wait(error: RateLimitError) -> float | None:
+    """Số giây nên chờ, hoặc None nếu phải chờ quá lâu (hết hạn mức ngày)."""
+    try:
+        seconds = float(error.response.headers.get("retry-after", "20"))
+    except (AttributeError, ValueError):
+        seconds = 20.0
+    return seconds + 1 if seconds <= MAX_RATE_WAIT else None
 
 
 def _get_config() -> tuple[str, str, str]:
@@ -77,7 +105,8 @@ def get_client() -> AsyncOpenAI:
         _client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
-            timeout=httpx.Timeout(LLM_TIMEOUT, connect=30.0),
+            timeout=Timeout(LLM_TIMEOUT, connect=30.0),
+            max_retries=0,  # call_llm tự thử lại
         )
         # Instrument OpenAI client with LangSmith tracing (if installed)
         if _LANGSMITH_AVAILABLE:
@@ -114,8 +143,9 @@ async def call_llm(
     kwargs["model"] = model
     kwargs["messages"] = messages
     kwargs["temperature"] = temperature
-    # Ensure max_tokens is high enough for multi-file generation (default 4096 often too low)
-    kwargs.setdefault("max_tokens", 8192)
+    kwargs.setdefault("max_tokens", MAX_TOKENS_GROQ if "groq.com" in base_url else MAX_TOKENS_DEFAULT)
+
+    options = _model_options(model)
 
     if response_format:
         kwargs["response_format"] = response_format
@@ -147,14 +177,17 @@ async def call_llm(
     start_time = time.time()
     last_error: Exception | None = None
 
-    for attempt in range(LLM_MAX_RETRIES + 1):
-        elapsed_init = time.time() - start_time
+    attempt = -1
+    rate_waits = 0
+    while attempt < LLM_MAX_RETRIES:
+        attempt += 1
 
         try:
-            response = await client.chat.completions.create(**kwargs)
+            response = await client.chat.completions.create(**kwargs, **options)
             elapsed_ms = (time.time() - start_time) * 1000
 
-            content = response.choices[0].message.content or ""
+            # Một số nhà cung cấp để lọt ký hiệu kết thúc của gpt-oss vào nội dung
+            content = (response.choices[0].message.content or "").replace("<|return|>", "")
 
             # Log token usage if available
             usage = response.usage
@@ -191,7 +224,28 @@ async def call_llm(
                 await asyncio.sleep(backoff)
             # else: raise after all retries
 
-        except (APIError, RateLimitError, httpx.TimeoutException, httpx.ConnectError) as e:
+        except RateLimitError as e:
+            wait = _rate_limit_wait(e)
+            if wait is None or rate_waits >= MAX_RATE_WAITS:
+                raise RuntimeError(f"Hết hạn mức gọi AI. {e}") from e
+            rate_waits += 1
+            attempt -= 1  # chờ hạn mức không tính là một lần thử hỏng
+            logger.info("Rate limited, waiting %.0fs (%d/%d)", wait, rate_waits, MAX_RATE_WAITS)
+            await asyncio.sleep(wait)
+
+        except APIStatusError as e:
+            if e.status_code in (400, 422) and options:
+                logger.warning("Provider rejected %s, retrying without it", options)
+                options = {}
+                attempt -= 1
+                continue
+            if e.status_code < 500:  # yêu cầu sai hoặc quá lớn, thử lại cũng vô ích
+                raise RuntimeError(f"AI từ chối yêu cầu (HTTP {e.status_code}). {e}") from e
+            last_error = e
+            if attempt < LLM_MAX_RETRIES:
+                await asyncio.sleep(2 ** (attempt + 1))
+
+        except (APIError, httpx.TimeoutException, httpx.ConnectError) as e:
             elapsed_ms = (time.time() - start_time) * 1000
             last_error = e
             logger.warning(

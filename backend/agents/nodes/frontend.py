@@ -1,254 +1,92 @@
-"""Frontend agent node — generates Next.js pages and React components."""
+"""Frontend agent node — sinh giao diện Next.js, mỗi lần gọi LLM chỉ một phần.
 
-import json
+Gọi một lần cho khung chung (layout, Header, Footer) rồi một lần cho mỗi trang.
+Chia nhỏ như vậy để mỗi lần gọi nằm trong giới hạn token/phút của gói miễn phí.
+"""
+
 import logging
 import time
-from pathlib import Path
 
-from backend.agents.llm import call_llm
-from backend.agents.parse_utils import parse_llm_response
+from backend.agents.generate import generate_files
 from backend.api.sse import broadcast
 from backend.graph.state import PipelineState
 
 logger = logging.getLogger("backend.agents.nodes.frontend")
 
+MAX_DB_CHARS = 6000
+MAX_API_CHARS = 4000
+
+
+def page_path(route: str) -> str:
+    """'/' -> app/page.tsx, '/pets/[id]' -> app/pets/[id]/page.tsx"""
+    clean = route.strip("/")
+    return f"app/{clean}/page.tsx" if clean else "app/page.tsx"
+
 
 async def frontend_node(state: PipelineState) -> dict:
-    """Generate Next.js pages and React components.
-
-    CORE-02: Frontend generates real pages/components using real LLM.
-    """
-    node_start = time.time()
+    """CORE-02: Frontend sinh layout, component và từng trang trong kế hoạch."""
+    start = time.time()
     run_id = state.get("run_id", "unknown")
+    plan = state["plan"]
+    # Ghi thẳng vào state để khi lỗi giữa chừng, các trang đã viết không bị mất.
+    files: dict[str, str] = state.setdefault("files", {})
 
-    logger.info("=" * 70)
-    logger.info("[FRONTEND NODE] Starting execution - run_id=%s", run_id)
-
-    request = state.get("request", "")
-    plan = state.get("plan")
-    existing_files = state.get("files", {})
-
-    prompt_path = Path(__file__).parent.parent.parent.parent / "prompts" / "frontend.txt"
-    system_prompt = prompt_path.read_text()
-    logger.info("[FRONTEND NODE] Loaded prompt from: %s", prompt_path)
-
-    user_prompt = (
-        f"Generate Next.js pages and React components based on:\n\n"
-        f"Request: {request}\n\n"
-        f"Plan: {plan.model_dump_json() if plan else '{}'}\n\n"
-        f"Existing files:\n{json.dumps(existing_files, indent=2)}\n\n"
-        "Return a JSON object with a 'files' field mapping file paths to their content.\n"
-        "Include app/layout.tsx, app/page.tsx, app/globals.css, and component files."
+    page_list = "\n".join(f"- {p['name']}: {p['route']}" for p in plan.pages)
+    endpoints = "\n".join(
+        f"- {e.get('method', 'GET')} {e.get('path')}: {e.get('purpose', '')}" for e in plan.endpoints
     )
-    logger.info("[FRONTEND NODE] User prompt prepared, length: %d chars", len(user_prompt))
-    logger.info("[FRONTEND NODE] Existing files count: %d", len(existing_files))
+    context = f"User request: {state.get('request', '')}\n\nPages of the website:\n{page_list}\n\n"
 
-    try:
-        result = await call_llm(system_prompt, user_prompt)
-        logger.info("[FRONTEND NODE] LLM response received, length: %d chars", len(result))
-
-        data = parse_llm_response(result, json_key="files")
-        if data is None:
-            raise ValueError(f"Failed to parse frontend response: {result[:300]}")
-
-        files: dict[str, str] = data.get("files", {}) if isinstance(data, dict) else data
-        logger.info("[FRONTEND NODE] Generated %d files:", len(files))
-        for path in files.keys():
-            logger.info("    - %s", path)
-
-        # Ensure critical build files exist — LLM sometimes omits or truncates them
-        files = _ensure_build_files(files)
-
-        # Stream each file_created event via SSE for incremental sync
-        for path, content in files.items():
+    async def add(new_files: dict[str, str]) -> None:
+        for path, content in new_files.items():
+            files[path] = content
             await broadcast(run_id, {
-                "event": "file_created",
-                "path": path,
-                "content": content,
-                "agent": "frontend",
+                "event": "file_created", "path": path, "content": content, "agent": "frontend",
             })
-            logger.debug("[FRONTEND NODE] Streamed file: %s", path)
 
-        elapsed_ms = (time.time() - node_start) * 1000
-        logger.info("[FRONTEND NODE] Completed in %.0fms", elapsed_ms)
-        logger.info("=" * 70)
+    async def progress(message: str) -> None:
+        logger.info("[FRONTEND NODE] %s", message)
+        await broadcast(run_id, {"agent": "frontend", "status": "running", "message": message})
 
-        return {
-            "files": {**existing_files, **files},
-            "plan": plan,
-            "current_agent": "frontend",
-            "agent_status": {**state.get("agent_status", {}), "frontend": "passed"},
-        }
+    if "app/layout.tsx" not in files:
+        await progress("Đang viết khung trang (menu, chân trang)...")
+        await add(await generate_files(
+            "frontend",
+            context
+            + "Write the shared shell only: app/layout.tsx (imports './globals.css', renders "
+            "<html>, <body>, Header, {children}, Footer), components/Header.tsx with navigation "
+            "to the pages that have no [param] in the route, and components/Footer.tsx.",
+            required=["app/layout.tsx", "components/Header.tsx", "components/Footer.tsx"],
+        ))
 
-    except Exception as e:
-        elapsed_ms = (time.time() - node_start) * 1000
-        logger.error("[FRONTEND NODE] FAILED after %.0fms: %s", elapsed_ms, str(e))
-        logger.error("=" * 70)
-        raise
+    db = files.get("lib/db.ts", "")[:MAX_DB_CHARS]
+    # Đưa code API thật để giao diện đọc đúng dạng dữ liệu trả về.
+    api = "\n".join(f"// {p}\n{c}" for p, c in files.items() if p.startswith("app/api/"))[:MAX_API_CHARS]
+    for index, page in enumerate(plan.pages, start=1):
+        path = page_path(page["route"])
+        if path in files:  # đã có từ lần chạy trước, không tốn token viết lại
+            continue
+        await progress(f"Đang viết trang {index}/{len(plan.pages)}: {page['name']}...")
+        components = ", ".join(str(c) for c in page.get("components") or [])
+        existing = ", ".join(p for p in files if p.startswith("components/"))
+        new_files = await generate_files(
+            "frontend",
+            context
+            + f"API endpoints:\n{endpoints}\n\nAPI source code:\n{api}\n\nlib/db.ts (data types and sample data):\n{db}\n\n"
+            f"Existing component files: {existing}\n"
+            "Header and Footer are already rendered by app/layout.tsx. Do not render them again.\n\n"
+            f"Write the page {page['name']} (route {page['route']}) as {path}. "
+            f"Suggested sections: {components}. Put everything in this one file unless a part "
+            "is clearly reusable.",
+            required=[path],
+        )
+        # Không cho một trang ghi đè layout hay component đã có.
+        await add({p: c for p, c in new_files.items() if p == path or p not in files})
 
-
-PACKAGE_JSON_TEMPLATE = '''{
-  "name": "generated-site",
-  "version": "0.1.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 3000",
-    "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 3000"
-  },
-  "dependencies": {
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0"
-  },
-  "devDependencies": {
-    "@types/react": "^18.2.0",
-    "@types/react-dom": "^18.2.0",
-    "@vitejs/plugin-react": "^4.2.0",
-    "autoprefixer": "^10.4.0",
-    "postcss": "^8.4.0",
-    "tailwindcss": "^3.4.0",
-    "typescript": "^5.0.0",
-    "vite": "^5.0.0"
-  }
-}
-'''
-
-TSCONFIG_JSON_TEMPLATE = '''{
-  "compilerOptions": {
-    "target": "ES2020",
-    "useDefineForClassFields": true,
-    "lib": ["ES2020", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "jsx": "react-jsx",
-    "strict": true,
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "noFallthroughCasesInSwitch": true
-  },
-  "include": ["src"]
-}
-'''
-
-VITE_CONFIG_TEMPLATE = '''import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    host: '0.0.0.0',
-    port: 3000,
-    // Allow all host headers (needed for local dev server access)
-    allowedHosts: true,
-  },
-  build: { outDir: 'dist', emptyOutDir: true }
-});
-'''
-
-TAILWIND_CONFIG_TEMPLATE = '''/** @type {import('tailwindcss').Config} */
-export default {
-  content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
-  theme: { extend: {} },
-  plugins: []
-};
-'''
-
-POSTCSS_CONFIG_TEMPLATE = '''export default {
-  plugins: { tailwindcss: {}, autoprefixer: {} }
-};
-'''
-
-INDEX_HTML_TEMPLATE = '''<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Generated Website</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-'''
-
-MAIN_TSX_TEMPLATE = '''import React from "react";
-import ReactDOM from "react-dom/client";
-import App from "./App";
-import "./index.css";
-
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
-'''
-
-INDEX_CSS_TEMPLATE = '''@tailwind base;
-@tailwind components;
-@tailwind utilities;
-'''
-
-APP_TSX_TEMPLATE = '''export default function App() {
-  return (
-    <div className="min-h-screen bg-white text-zinc-900">
-      <header className="border-b border-zinc-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Generated Website</h1>
-        <nav className="flex gap-4 text-sm text-zinc-600">
-          <a href="#home" className="hover:text-zinc-900">Home</a>
-          <a href="#about" className="hover:text-zinc-900">About</a>
-          <a href="#contact" className="hover:text-zinc-900">Contact</a>
-        </nav>
-      </header>
-      <main className="max-w-5xl mx-auto p-6">
-        <section className="py-12">
-          <h2 className="text-3xl font-bold mb-4">Welcome</h2>
-          <p className="text-zinc-600">This site was generated by the multi-agent pipeline.</p>
-        </section>
-      </main>
-    </div>
-  );
-}
-'''
-
-
-def _ensure_build_files(files: dict[str, str]) -> dict[str, str]:
-    """Inject missing critical build files. LLM sometimes omits or truncates them.
-
-    Always overwrite package.json, tsconfig.json, vite.config.ts, tailwind.config.ts,
-    postcss.config.js, index.html, src/main.tsx, src/index.css, src/App.tsx
-    with our validated templates to guarantee a buildable site.
-    """
-    # ALWAYS overwrite package.json — LLM-generated JSON often has escape issues
-    files["package.json"] = PACKAGE_JSON_TEMPLATE.strip()
-    if "tsconfig.json" not in files:
-        logger.warning("[FRONTEND NODE] tsconfig.json missing — injecting template")
-        files["tsconfig.json"] = TSCONFIG_JSON_TEMPLATE.strip()
-    if "vite.config.ts" not in files and "vite.config.js" not in files:
-        logger.warning("[FRONTEND NODE] vite.config.ts missing — injecting template")
-        files["vite.config.ts"] = VITE_CONFIG_TEMPLATE.strip()
-    if "tailwind.config.ts" not in files and "tailwind.config.js" not in files:
-        logger.warning("[FRONTEND NODE] tailwind config missing — injecting template")
-        files["tailwind.config.ts"] = TAILWIND_CONFIG_TEMPLATE.strip()
-    if "postcss.config.js" not in files and "postcss.config.mjs" not in files:
-        logger.warning("[FRONTEND NODE] postcss config missing — injecting template")
-        files["postcss.config.js"] = POSTCSS_CONFIG_TEMPLATE.strip()
-    if "index.html" not in files:
-        logger.warning("[FRONTEND NODE] index.html missing — injecting template")
-        files["index.html"] = INDEX_HTML_TEMPLATE.strip()
-    if "src/main.tsx" not in files:
-        logger.warning("[FRONTEND NODE] src/main.tsx missing — injecting template")
-        files["src/main.tsx"] = MAIN_TSX_TEMPLATE.strip()
-    if "src/index.css" not in files and "src/App.css" not in files:
-        logger.warning("[FRONTEND NODE] src/index.css missing — injecting template")
-        files["src/index.css"] = INDEX_CSS_TEMPLATE.strip()
-    if "src/App.tsx" not in files:
-        logger.warning("[FRONTEND NODE] src/App.tsx missing — injecting template")
-        files["src/App.tsx"] = APP_TSX_TEMPLATE.strip()
-    return files
+    logger.info("[FRONTEND NODE] Completed in %.0fs, %d files", time.time() - start, len(files))
+    return {
+        "files": files,
+        "plan": plan,
+        "current_agent": "frontend",
+        "agent_status": {**state.get("agent_status", {}), "frontend": "passed"},
+    }

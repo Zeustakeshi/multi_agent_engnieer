@@ -1,14 +1,17 @@
 import { ExternalLink, AlertCircle, Loader2, RefreshCw, WifiOff } from "lucide-react";
 import type { QAResult } from "../App";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 interface Props {
   qaResult?: QAResult;
   previewUrl?: string | null;
   status?: string;
+  error?: string;
   agentStatus?: Record<string, string>;
   /** Set to true when SSE has been disconnected and reconnection attempts failed */
   sseDisconnected?: boolean;
+  /** Chạy lại các file đã lưu trên sandbox mới */
+  onRestart: () => Promise<void>;
 }
 
 type BuildStage = "idle" | "generating" | "building" | "serving" | "success" | "failed";
@@ -128,33 +131,38 @@ export default function Preview({
   qaResult,
   previewUrl,
   status,
+  error,
   agentStatus,
   sseDisconnected = false,
+  onRestart,
 }: Props) {
-  // Debug log
-  console.log("[Preview] status:", status, "qaResult:", qaResult, "previewUrl:", previewUrl, "agentStatus:", agentStatus);
-
   const stage = inferBuildStage(status, qaResult, agentStatus);
-  const iframeKeyRef = useRef(0);
-  const [showRetry, setShowRetry] = useState(false);
-  const [loadError, setLoadError] = useState(false);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
 
-  // Force iframe reload when previewUrl first becomes available (after E2B server starts)
-  useEffect(() => {
-    if (qaResult?.build_success && previewUrl) {
-      iframeKeyRef.current += 1;
-      setLoadError(false);
-      // Wait 3s for E2B server startup
-      retryTimerRef.current = setTimeout(() => {
-        iframeKeyRef.current += 1;
-        setShowRetry(false);
-      }, 3000);
+  async function handleRestart() {
+    setRestarting(true);
+    setRestartError(null);
+    try {
+      await onRestart();
+    } catch (err) {
+      setRestartError(err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setRestarting(false);
     }
-    return () => {
-      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-    };
-  }, [qaResult?.build_success, previewUrl]);
+  }
+
+  const restartButton = (
+    <button
+      onClick={handleRestart}
+      disabled={restarting}
+      title="Bản xem trước hết hạn sau khoảng 30 phút. Bấm để chạy lại."
+      className="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 bg-zinc-100 text-zinc-700 rounded-md hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+    >
+      <RefreshCw className={`w-4 h-4 ${restarting ? "animate-spin" : ""}`} />
+      {restarting ? "Đang chạy lại…" : status === "failed" ? "Chạy tiếp từ bước lỗi" : "Chạy lại"}
+    </button>
+  );
 
   // ── Case 1: SSE disconnected mid-pipeline ──────────────────────────────────
   if (sseDisconnected && (status === "running" || status === "awaiting_review")) {
@@ -184,7 +192,7 @@ export default function Preview({
 
   // ── Case 2: Pipeline failed ────────────────────────────────────────────────
   if (stage === "failed" || status === "failed" || status === "cancelled") {
-    const errorMsg = qaResult?.error || "Pipeline failed. Check backend logs.";
+    const errorMsg = qaResult?.error || error || "Pipeline failed. Check backend logs.";
     const buildOutput = qaResult?.build_output;
 
     return (
@@ -222,13 +230,8 @@ export default function Preview({
             </div>
           )}
 
-          <button
-            onClick={() => window.location.reload()}
-            className="mt-4 inline-flex items-center gap-1.5 text-sm px-3 py-1.5 bg-zinc-100 text-zinc-700 rounded-md hover:bg-zinc-200 transition-colors"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Retry
-          </button>
+          <div className="mt-4">{restartButton}</div>
+          {restartError && <p className="mt-2 text-sm text-red-600">{restartError}</p>}
         </div>
       </section>
     );
@@ -267,22 +270,8 @@ export default function Preview({
             Preview
           </h2>
           <div className="flex items-center gap-2">
-            {/* DEBUG: Show previewUrl value directly */}
-            <code className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded">
-              previewUrl: {previewUrl}
-            </code>
-            <code className="text-xs bg-zinc-100 text-zinc-700 px-2 py-1 rounded">
-              status: {status} | build_success: {String(qaResult?.build_success)}
-            </code>
-            {showRetry && (
-              <button
-                onClick={() => { iframeKeyRef.current += 1; setShowRetry(false); setLoadError(false); }}
-                className="inline-flex items-center gap-1 text-sm text-zinc-500 hover:text-zinc-800 px-2 py-1 rounded hover:bg-zinc-100"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Reload
-              </button>
-            )}
+            {restartError && <span className="text-sm text-red-600">{restartError}</span>}
+            {restartButton}
             <a
               href={previewUrl}
               target="_blank"
@@ -295,33 +284,13 @@ export default function Preview({
           </div>
         </div>
         <div className="relative aspect-video bg-white">
-          {loadError ? (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-zinc-50">
-              <WifiOff className="w-8 h-8 text-zinc-400" />
-              <p className="text-sm text-zinc-500">Preview server not responding yet.</p>
-              <p className="text-xs text-zinc-400">{previewUrl}</p>
-              <button
-                onClick={() => { iframeKeyRef.current += 1; setLoadError(false); }}
-                className="mt-2 text-sm px-3 py-1.5 bg-blue-500 text-white rounded-md hover:bg-blue-600"
-              >
-                Retry loading
-              </button>
-            </div>
-          ) : (
-            <iframe
-              key={iframeKeyRef.current}
-              src={previewUrl}
-              className="w-full h-full border-0"
-              title="Website preview"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-              allow="cross-origin-isolated"
-              onLoad={() => {
-                setShowRetry(false);
-                setLoadError(false);
-              }}
-              onError={() => setShowRetry(true)}
-            />
-          )}
+          <iframe
+            key={previewUrl}
+            src={previewUrl}
+            className="w-full h-full border-0"
+            title="Website preview"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          />
         </div>
         {qaResult?.build_output && (
           <details className="border-t border-zinc-100">

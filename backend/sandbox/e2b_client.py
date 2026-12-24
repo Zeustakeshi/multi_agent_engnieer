@@ -1,251 +1,224 @@
-"""E2B sandbox client for cloud-based code execution.
+"""E2B sandbox client: đưa website Next.js lên máy ảo E2B và trả về URL xem trước.
 
-E2B_API_KEY must be set in .env. Optionally set:
-  E2B_TIMEOUT   — sandbox timeout in seconds (default: 300 = 5 min)
+Biến môi trường:
+  E2B_API_KEY   bắt buộc
+  E2B_TIMEOUT   thời gian sống của sandbox, tính bằng giây (mặc định 1800 = 30 phút;
+                gói Hobby tối đa 3600)
+  E2B_TEMPLATE  tên template (mặc định nckh-nextjs), tạo một lần bằng
+                python -m backend.sandbox.build_template
 
-Note: E2B SDK v2+ uses default base sandbox (no template alias like "Node.js").
-Custom templates require a pre-built template ID from the E2B dashboard.
+Mỗi run dùng một sandbox riêng::
 
-Usage — prefer the async context manager to guarantee cleanup::
-
-    from backend.sandbox.e2b_client import E2BClient
-
-    async def main():
-        async with E2BClient() as client:
-            await client.upload_files({"index.html": "<h1>Hello</h1>"})
-            success, output = await client.install_and_build()
-            url = await client.serve()
-            # ... use sandbox ...
-        # __aexit__ always calls kill(), even if an exception was raised
-
+    client = get_sandbox_client(run_id)
+    url, log = await client.deploy(files)
 """
 
+import asyncio
 import logging
 import os
-from typing import Any
+import re
+import shlex
 
-import e2b
-from e2b import AsyncSandbox
+from e2b import AsyncSandbox, CommandExitException
 
 logger = logging.getLogger("backend.sandbox.e2b_client")
 
-# Config from env
-E2B_API_KEY = os.environ.get("E2B_API_KEY", "")
-E2B_TIMEOUT = int(os.environ.get("E2B_TIMEOUT", "600"))
-# Next.js dev server needs at least 1-2GB RAM; default is 512MB which OOMs.
-# Hobby plan max is 8GB. Default to 2GB for safety.
-E2B_RAM_MB = int(os.environ.get("E2B_RAM_MB", "2048"))
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+WORKSPACE = "/home/user/workspace"
+DEV_LOG = "/tmp/dev.log"
+PORT = 3000
+INSTALL_TIMEOUT = 300
+READY_TIMEOUT = 120
+# Số sandbox được giữ sống cùng lúc; vượt quá thì tắt cái cũ nhất để đỡ tốn credit.
+MAX_ALIVE = 3
+
+
+def template_name() -> str:
+    return os.environ.get("E2B_TEMPLATE") or "nckh-nextjs"
+
+
+class SandboxError(RuntimeError):
+    """Lỗi khi đưa website lên sandbox; nội dung kèm log để hiện cho người dùng."""
 
 
 class E2BClient:
-    """Manages E2B cloud sandbox lifecycle.
-
-    Lifecycle: create → upload files → install deps → build → serve → screenshot → kill.
-    Sandboxes are reused within a configurable TTL window.
-    """
+    """Quản lý một sandbox E2B cho một run."""
 
     def __init__(self) -> None:
-        if not E2B_API_KEY:
-            raise ValueError(
-                "E2B_API_KEY not set. "
-                "Copy .env.example to .env and fill in your E2B API key."
-            )
         self._sandbox: AsyncSandbox | None = None
-        self._sandbox_url: str | None = None
+        self._lock = asyncio.Lock()
+        # Vị trí trong log lúc file thay đổi lần cuối; lỗi trước đó đã cũ.
+        self._log_mark = 0
 
-    async def ensure_sandbox(self) -> AsyncSandbox:
-        """Return a live sandbox, creating one if needed.
+    async def deploy(self, files: dict[str, str], on_progress=None) -> tuple[str, str]:
+        """Tạo sandbox mới, ghi file, cài thư viện, chạy dev server.
 
-        ALWAYS kills any existing sandbox first so config changes (vite.config.ts)
-        take effect. Otherwise the cached sandbox would use stale config.
+        Trả về (url_xem_trước, log_cài_đặt). Ném SandboxError nếu một bước thất bại.
         """
-        if self._sandbox is not None:
+        async def progress(message: str) -> None:
+            logger.info("[E2B] %s", message)
+            if on_progress:
+                await on_progress(message)
+
+        async with self._lock:
+            await self.kill()
             try:
-                logger.info("[E2B] Killing old sandbox %s to apply new config", self._sandbox.sandbox_id)
-                await self._sandbox.kill()
-            except Exception as e:
-                logger.warning("[E2B] Failed to kill old sandbox: %s", e)
-            finally:
-                self._sandbox = None
-                self._sandbox_url = None
+                await progress("Đang tạo sandbox...")
+                await self._create()
+                await progress(f"Đang tải {len(files)} file lên sandbox...")
+                await self._write_files(files)
+                await progress("Đang cài thư viện (npm install)...")
+                log = await self._install()
+                await progress("Đang khởi động website...")
+                url = await self._serve()
+            except BaseException:
+                await self.kill()
+                raise
+            logger.info("[E2B] Preview ready: %s", url)
+            return url, log
 
-        logger.info("[E2B] Creating default base sandbox, timeout=%ds", E2B_TIMEOUT)
-        self._sandbox = await AsyncSandbox.create(
-            timeout=E2B_TIMEOUT,
-            metadata={"purpose": "static-website-generation"},
-            allow_internet_access=True,
-        )
-        logger.info("[E2B] Sandbox created: id=%s", self._sandbox.sandbox_id)
-        return self._sandbox
-
-    async def upload_file(self, path: str, content: str) -> None:
-        """Upload a single file to the sandbox /home/user/workspace/ directory.
-
-        Uses sandbox.files.write (E2B SDK v2+ — the canonical file API).
-        sandbox.filesystem.write does NOT exist in this version of the SDK.
-        """
-        sandbox = await self.ensure_sandbox()
-        full_path = f"/home/user/workspace/{path}"
-
-        # Ensure parent directory exists (sandbox.files.write doesn't auto-create,
-        # and sandbox.files.make_dir on a nested path that doesn't yet exist fails).
-        # Walk up and create each missing segment.
-        segments = full_path.split("/")
-        for i in range(2, len(segments)):  # start from /home/user
-            partial = "/".join(segments[:i])
-            try:
-                await sandbox.files.make_dir(partial)
-            except Exception:
-                pass  # likely already exists or non-issue
-
-        await sandbox.files.write(full_path, content)
-        logger.debug("[E2B] upload_file: %s (%d bytes)", full_path, len(content))
-
-    async def upload_files(self, files: dict[str, str]) -> None:
-        """Upload generated files to the sandbox /home/user/workspace/ directory."""
-        sandbox = await self.ensure_sandbox()
+    async def _create(self) -> None:
+        api_key = os.environ.get("E2B_API_KEY", "")
+        if not api_key:
+            raise SandboxError("Chưa có E2B_API_KEY trong file .env")
         try:
-            await sandbox.files.make_dir("/home/user/workspace")
-        except Exception:
-            pass
-        for path, content in files.items():
-            await self.upload_file(path, content)
-
-    async def install_and_build(self) -> tuple[bool, str]:
-        """Run npm install (skip build — dev server is used for preview to save memory).
-
-        Returns:
-            Tuple of (success, output)
-        """
-        sandbox = await self.ensure_sandbox()
-        await sandbox.commands.run("mkdir -p /home/user/workspace")
-        logger.info("[E2B] Running npm install...")
-        output_lines: list[str] = []
-
-        try:
-            result = await sandbox.commands.run("cd /home/user/workspace && npm install", timeout=180)
-            output_lines.append(f"[npm install] exit={result.exit_code}")
-            output_lines.append(result.stdout)
-            if result.stderr:
-                output_lines.append(f"[npm install stderr] {result.stderr}")
-
-            return result.exit_code == 0, "\n".join(output_lines)
-
+            self._sandbox = await AsyncSandbox.create(
+                template_name(),
+                api_key=api_key,
+                timeout=int(os.environ.get("E2B_TIMEOUT", "1800")),
+                metadata={"purpose": "website-preview"},
+                allow_internet_access=True,
+            )
         except Exception as e:
-            logger.exception("[E2B] npm install failed with exception: %s", e)
-            return False, f"Exception during npm install: {e}"
+            if "template" not in str(e).lower():
+                raise
+            raise SandboxError(
+                f"Chưa có template E2B '{template_name()}'. Chạy một lần lệnh: "
+                f"python -m backend.sandbox.build_template\n({e})"
+            ) from e
 
-    async def serve(self, port: int = 3000) -> str:
-        """Start the Next.js dev server and return the preview URL.
+    async def _run(self, cmd: str, timeout: float = 30) -> tuple[int, str]:
+        """Chạy lệnh, trả (exit_code, output). SDK ném lỗi khi exit khác 0, nên bắt ở đây."""
+        try:
+            result = await self._sandbox.commands.run(cmd, timeout=timeout)
+        except CommandExitException as e:
+            result = e
+        return result.exit_code, f"{result.stdout}{result.stderr}"
 
-        Args:
-            port: Port to run on (default 3000)
+    async def _write_files(self, files: dict[str, str]) -> None:
+        # Luôn ghi vào cùng một sandbox. files.write tự tạo thư mục cha và ghi
+        # nguyên văn, không đi qua shell nên không cần escape dấu nháy.
+        for path, content in files.items():
+            await self._sandbox.files.write(f"{WORKSPACE}/{path}", content)
 
-        Returns:
-            Preview URL string (e.g. "https://xxx.e2b.dev")
-        """
-        sandbox = await self.ensure_sandbox()
-        await sandbox.commands.run("mkdir -p /home/user/workspace")
-        preview_url = f"https://{sandbox.sandbox_id}.e2b.dev"
+        code, listing = await self._run(f"cd {WORKSPACE} && find . -path ./node_modules -prune -o -type f -print")
+        present = {line.strip().removeprefix("./") for line in listing.splitlines()}
+        missing = sorted(set(files) - present)
+        if code != 0 or missing:
+            raise SandboxError(f"Tải file lên sandbox bị thiếu: {', '.join(missing) or listing}")
 
-        # Start the dev server using `background=True` so we don't wait for it to exit.
-        # Without this, commands.run blocks forever waiting for the long-running dev server.
-        logger.info("[E2B] Starting dev server at %s:%d in background...", sandbox.sandbox_id, port)
-        # Vite 5+ enforces a Host header check that blocks the E2B proxy hostname
-        # (xxx.e2b.dev) and shows "Invalid host". Use the vite.config.server.allowedHosts
-        # option set in _ensure_build_files; start with npm run dev which picks it up.
-        await sandbox.commands.run(
-            f"cd /home/user/workspace && nohup npm run dev -- --port {port} --host 0.0.0.0 > /tmp/dev.log 2>&1",
-            timeout=5,
-            background=True,
+    async def _install(self) -> str:
+        code, output = await self._run(
+            f"cd {WORKSPACE} && npm install --no-audit --no-fund", timeout=INSTALL_TIMEOUT
         )
-        logger.info("[E2B] Dev server process started, waiting for port %d...", port)
-        logger.info("[E2B] >>> PREVIEW_URL_RETURNED: %s", preview_url)
+        if code != 0:
+            raise SandboxError(f"npm install thất bại (exit {code}):\n{output[-2000:]}")
+        return output
 
-        # Poll until the server is ready (check inside sandbox)
-        import asyncio
-        for i in range(60):  # up to 60 seconds — Next.js cold start can take 20-30s
+    async def _serve(self) -> str:
+        self._log_mark = 0
+        # timeout=0: không giới hạn, nếu không SDK sẽ ngắt dev server khi hết giờ.
+        await self._sandbox.commands.run(
+            f"cd {WORKSPACE} && npm run dev > {DEV_LOG} 2>&1",
+            background=True,
+            timeout=0,
+        )
+        # Lần gọi đầu tiên cũng là lúc Next.js biên dịch trang chủ.
+        status = "000"
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + READY_TIMEOUT
+        while loop.time() < deadline:
             await asyncio.sleep(1)
             try:
-                result = await sandbox.commands.run(
-                    f"curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{port} || echo 'DOWN'",
-                    timeout=5,
+                _, output = await self._run(
+                    f"curl -s -m 60 -o /dev/null -w '%{{http_code}}' http://localhost:{PORT}/ || true",
+                    timeout=70,
                 )
-                status_code = result.stdout.strip()
-                if status_code and status_code not in ("DOWN", "", "000"):
-                    logger.info("[E2B] Server ready after ~%ds (HTTP %s)", i + 1, status_code)
-                    self._sandbox_url = preview_url
-                    return preview_url
-            except Exception as e:
-                logger.debug("[E2B] poll %d failed: %s", i, e)
+            except Exception as e:  # lỗi mạng tạm thời khi hỏi trạng thái, thử lại
+                logger.debug("[E2B] poll failed: %s", e)
+                continue
+            status = output.strip()[-3:]
+            if status != "000":
+                break
+        if status == "000":
+            _, log = await self._run(f"tail -c 2000 {DEV_LOG}")
+            raise SandboxError(f"Website không khởi động được:\n{log}")
+        # get_host trả về dạng 3000-<sandbox_id>.e2b.app (bắt buộc có số cổng).
+        return f"https://{self._sandbox.get_host(PORT)}"
 
-        logger.warning("[E2B] Server may not be ready, returning URL anyway: %s", preview_url)
-        self._sandbox_url = preview_url
-        return preview_url
+    async def write_files(self, files: dict[str, str]) -> None:
+        """Ghi đè file trên website đang chạy; Next.js tự cập nhật trang."""
+        self._log_mark = await self._log_size()
+        for path, content in files.items():
+            await self._sandbox.files.write(f"{WORKSPACE}/{path}", content)
 
-    async def capture_screenshot(self) -> str | None:
-        """Capture a screenshot of the homepage.
+    async def _log_size(self) -> int:
+        _, size = await self._run(f"wc -c < {DEV_LOG}")
+        return int(size)
 
-        Returns:
-            URL of the screenshot if captured, or None
-        """
-        if not self._sandbox_url:
-            logger.warning("[E2B] No sandbox URL available for screenshot")
-            return None
+    async def _log_since(self, position: int) -> str:
+        _, log = await self._run(f"tail -c +{position + 1} {DEV_LOG} | tail -c 4000")
+        return _ANSI.sub("", log)
 
-        try:
-            import asyncio
-            import httpx
-
-            # Use a screenshot API service — fallback to None if unavailable
-            # In production, integrate with browserless.io, urlbox, or similar
-            logger.info("[E2B] Screenshot requested for %s (stub)", self._sandbox_url)
-            return None
-        except Exception as e:
-            logger.warning("[E2B] Screenshot failed: %s", e)
-            return None
-
-    async def __aenter__(self) -> "E2BClient":
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        await self.kill()
+    async def check(self, paths: list[str]) -> dict[str, str]:
+        """Mở từng đường dẫn, trả về {đường dẫn: log lỗi} cho những cái bị lỗi máy chủ."""
+        errors: dict[str, str] = {}
+        for path in paths:
+            size = await self._log_size()
+            _, output = await self._run(
+                f"curl -s -m 60 -o /dev/null -w '%{{http_code}}' "
+                f"{shlex.quote(f'http://localhost:{PORT}{path}')} || true",
+                timeout=70,
+            )
+            status = output.strip()[-3:]
+            if status == "000" or status.startswith("5"):
+                log = await self._log_since(size)
+                # Next.js chỉ in lỗi biên dịch một lần, các lần mở sau chỉ còn "500".
+                if "Error" not in log:
+                    log = await self._log_since(self._log_mark)
+                errors[path] = f"HTTP {status}\n{log}"
+        return errors
 
     async def kill(self) -> None:
-        """Kill the sandbox and clean up resources.
-
-        Safe to call even if the sandbox was never created or is None.
-        Always clears state regardless of whether kill() succeeds.
-        """
-        if self._sandbox is None:
+        """Tắt sandbox nếu có. Gọi nhiều lần vẫn an toàn."""
+        sandbox, self._sandbox = self._sandbox, None
+        if sandbox is None:
             return
         try:
-            logger.info("[E2B] Killing sandbox: %s", self._sandbox.sandbox_id)
-            await self._sandbox.kill()
+            await sandbox.kill()
         except Exception as e:
             logger.warning("[E2B] Error killing sandbox: %s", e)
-        finally:
-            self._sandbox = None
-            self._sandbox_url = None
-
-    @property
-    def preview_url(self) -> str | None:
-        return self._sandbox_url
 
 
-# Singleton instance for reuse across a pipeline run
-_sandbox_client: E2BClient | None = None
+_clients: dict[str, E2BClient] = {}
 
 
-def get_sandbox_client() -> E2BClient:
-    global _sandbox_client
-    if _sandbox_client is None:
-        _sandbox_client = E2BClient()
-    return _sandbox_client
+def get_sandbox_client(run_id: str) -> E2BClient:
+    """Lấy client của một run, tạo mới nếu chưa có."""
+    if run_id not in _clients:
+        _clients[run_id] = E2BClient()
+    return _clients[run_id]
 
 
-async def shutdown_sandbox() -> None:
-    global _sandbox_client
-    if _sandbox_client is not None:
-        await _sandbox_client.kill()
-        _sandbox_client = None
+async def trim_sandboxes(keep_run_id: str) -> None:
+    """Tắt các sandbox cũ nhất khi vượt MAX_ALIVE, trừ run hiện tại."""
+    for old_id in [r for r in _clients if r != keep_run_id][: max(0, len(_clients) - MAX_ALIVE)]:
+        await _clients.pop(old_id).kill()
+
+
+async def shutdown_sandboxes() -> None:
+    """Tắt mọi sandbox, gọi khi backend dừng."""
+    while _clients:
+        _, client = _clients.popitem()
+        await client.kill()

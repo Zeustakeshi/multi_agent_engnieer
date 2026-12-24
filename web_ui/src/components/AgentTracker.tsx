@@ -71,9 +71,13 @@ function getAgentStatus(
   agent: string,
   event: PipelineEvent,
 ): "pending" | "running" | "passed" | "failed" | "awaiting_review" | "skipped" {
+  const saved = event.agent_status?.[agent];
+  if (saved === "failed") return "failed";
+  if (saved === "passed") return "passed";
   if (event.status === "failed" && agent !== event.agent) return "skipped";
   if (event.status === "cancelled") return "skipped";
-  if (event.status === "completed") return "passed";
+  // Trang mẫu không chạy agent nào nên không có agent_status
+  if (event.status === "completed") return event.agent_status ? "passed" : "skipped";
 
   const agentOrder = ["planner", "database", "backend", "frontend", "qa"];
   const idx = agentOrder.indexOf(agent);
@@ -82,7 +86,7 @@ function getAgentStatus(
     return "awaiting_review";
   }
 
-  if (event.agent === agent && event.status === "running") {
+  if (event.agent === agent && ["running", "approved"].includes(event.status)) {
     return "running";
   }
 
@@ -118,6 +122,10 @@ export default function AgentTracker({ agents, currentEvent, generatedFiles }: P
         <p className="mt-2 text-xs text-zinc-500">
           {fileCount} file{fileCount !== 1 ? "s" : ""} generated…
         </p>
+      )}
+
+      {currentEvent.message && ["running", "approved"].includes(currentEvent.status) && (
+        <p className="mt-3 text-sm text-blue-700">{currentEvent.message}</p>
       )}
 
       {currentEvent.error && (

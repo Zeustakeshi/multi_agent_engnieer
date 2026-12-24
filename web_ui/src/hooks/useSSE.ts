@@ -6,6 +6,7 @@ const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
 export function useSSE(
   runId: string | null,
   onEvent: (event: PipelineEvent) => void,
+  watchKey = 0,
 ) {
   const reconnectTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryCount = useRef(0);
@@ -70,5 +71,5 @@ export function useSSE(
         clearTimeout(reconnectTimeout.current);
       }
     };
-  }, [runId, onEvent]);
+  }, [runId, onEvent, watchKey]);
 }
