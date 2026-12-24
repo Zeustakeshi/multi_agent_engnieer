@@ -1,0 +1,47 @@
+{
+  "ecosystem": "pypi",
+  "config": {
+    "exa_search": false,
+    "brave_search": false,
+    "firecrawl": false,
+    "tavily_search": false
+  },
+  "questions": [
+    {
+      "text": "How to embed multiline strings in YAML cleanly in Python — yaml block scalar literal style, base64 encoding, or custom tags?",
+      "kind": "web",
+      "library": null,
+      "version": null
+    },
+    {
+      "text": "Python jsonschema library — validate output against JSON Schema, best practices for draft-2020-12, error messages",
+      "kind": "docs",
+      "library": "jsonschema",
+      "version": null
+    },
+    {
+      "text": "Mock LLM calls for testing Python agents — unittest.mock, httpx mock, VCR cassettes, replay libraries for AI agent testing without real API calls",
+      "kind": "web",
+      "library": null,
+      "version": null
+    },
+    {
+      "text": "Python subprocess timeout and crash detection — PEP 701 modern subprocess, TimeoutExpired exception handling for agent testing",
+      "kind": "web",
+      "library": null,
+      "version": null
+    },
+    {
+      "text": "Python PyYAML update pipeline_config.yaml programmatically — safe write-back, atomic writes, round-trip preservation of comments",
+      "kind": "web",
+      "library": null,
+      "version": null
+    },
+    {
+      "text": "Risk-based activation UX patterns developer tools — Low/Medium/High risk tiers, auto-approve patterns, two-layer error display",
+      "kind": "web",
+      "library": null,
+      "version": null
+    }
+  ]
+}

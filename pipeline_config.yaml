@@ -1,0 +1,6 @@
+# pipeline_config.yaml — maps role -> agent card file
+# Custom agents in backend/custom_agents/ override defaults in backend/registry/
+# No entry = use default from backend/registry/<role>.yaml
+
+agent_overrides:
+  planner: backend/custom_agents/custom_content_planner.yaml

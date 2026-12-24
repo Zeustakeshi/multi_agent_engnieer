@@ -14,8 +14,8 @@ Bốn phase đưa dự án từ con số 0 tới một hệ thống chứng minh
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution** - Người dùng gửi yêu cầu qua Web UI và nhận về một website Next.js full-stack chạy được thật, đã qua QA trong sandbox đám mây (completed 2026-09-08)
-- [ ] **Phase 2: Agent Card Schema & Custom Agent Replacement** - Người dùng viết một Agent Card tùy chỉnh thay thế 1 trong 5 agent mặc định mà không sửa code điều phối lõi
-- [ ] **Phase 3: Export/Import & Validation Gate** - Người dùng export Agent Card ra file di động, import vào hệ thống khác, qua một lớp validate + test case tối thiểu trước khi được chạy thật
+- [x] **Phase 2: Agent Card Schema & Custom Agent Replacement** - Người dùng viết một Agent Card tùy chỉnh thay thế 1 trong 5 agent mặc định mà không sửa code điều phối lõi (completed 2026-09-12)
+- [x] **Phase 3: Export/Import & Validation Gate** - Người dùng export Agent Card ra file di động, import vào hệ thống khác, qua một lớp validate + test case tối thiểu trước khi được chạy thật (completed 2026-09-17)
 - [ ] **Phase 4: Research Experiment Harness & Benchmark** - Bộ thực nghiệm đo lường cả 3 câu hỏi nghiên cứu và so sánh baseline vs cơ chế custom
 
 ## Phase Details
@@ -50,7 +50,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 1. Tồn tại chuẩn Agent Card schema (JSON/YAML + prompt) định nghĩa rõ vai trò, input/output contract, và hành vi của agent (AGENTCARD-01)
 2. Người dùng viết được một Agent Card tùy chỉnh (vd đổi Payment logic hoặc văn phong Content) tuân theo đúng chuẩn đó (AGENTCARD-02)
 3. Khi đăng ký, agent tùy chỉnh thay thế đúng vai trò của agent mặc định trong pipeline thật và tạo ra kết quả cho vai trò đó, với 0 thay đổi trong code Registry/Routing/Execution (AGENTCARD-03)
-   **Plans**: TBD
+   **Plans**: 1/1 plans executed
+   **Plan list**:
+
+   - [x] 02-01-PLAN.md — Agent Card schema (Pydantic), override mechanism, custom agent replacement without core changes
 
 ### Phase 3: Export/Import & Validation Gate
 
@@ -65,7 +68,10 @@ Decimal phases appear between their surrounding integers in numeric order.
 3. Khi import, hệ thống validate Agent Card đúng theo schema (trường bắt buộc, định dạng input/output) và từ chối card không hợp lệ (VALIDATE-01)
 4. Khi import, hệ thống chạy thử 1 test case mẫu trên agent ứng viên và từ chối agent bị lỗi/crash (VALIDATE-02)
 5. Chỉ agent vượt qua cả validate schema và test case mẫu mới được phép chạy trong pipeline thật (VALIDATE-03)
-   **Plans**: TBD
+   **Plans**: 1/1 plans
+   **Plan list**:
+
+   - [x] 03-01-PLAN.md — Export/import/validation gate: exporter.py, importer.py, validation.py, FastAPI endpoints, tests
 
 ### Phase 4: Research Experiment Harness & Benchmark
 
@@ -90,6 +96,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4
 | Phase                                                                                | Plans Complete | Status      | Completed |
 | ------------------------------------------------------------------------------------ | -------------- | ----------- | --------- |
 | 1. Core Pipeline — 3-Tier Architecture, 5 Default Agents, Web UI & Sandbox Execution | 1/1 | Complete    | 2026-09-08 |
-| 2. Agent Card Schema & Custom Agent Replacement                                      | 0/TBD          | Not started | -         |
-| 3. Export/Import & Validation Gate                                                   | 0/TBD          | Not started | -         |
+| 2. Agent Card Schema & Custom Agent Replacement                                      | 1/1 | Complete    | 2026-09-12 |
+| 3. Export/Import & Validation Gate                                                   | 1/1 | Complete    | 2026-09-17 |
 | 4. Research Experiment Harness & Benchmark                                           | 0/TBD          | Not started | -         |

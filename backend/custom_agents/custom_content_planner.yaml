@@ -1,0 +1,36 @@
+# Custom Content Planner Agent Card
+# Demonstrates custom styling override for the planner role
+# Replaces: backend/registry/planner.yaml
+
+name: "Content Style Planner"
+description: "Custom planner with verbose, content-rich style for blog/document sites"
+version: "0.1.0"
+author: "demo"
+
+role: planner
+prompt: prompts/custom_content_planner.txt
+input_schema:
+  type: object
+  properties:
+    request:
+      type: string
+      description: User's website request
+  required: [request]
+output_schema:
+  type: object
+  properties:
+    pages:
+      type: array
+      items:
+        type: object
+    endpoints:
+      type: array
+      items:
+        type: object
+    db_schema:
+      type: object
+
+llm:
+  model: gpt-4o-mini
+  temperature: 0.7
+  max_tokens: 2000

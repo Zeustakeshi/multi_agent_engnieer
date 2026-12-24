@@ -1,49 +1,35 @@
-"""Database agent node — generates Prisma schema and data access utilities."""
+"""Database agent node — sinh kho dữ liệu mẫu lib/db.ts cho website."""
 
-import json
-import re
-from pathlib import Path
+import logging
+import time
 
-from backend.agents.llm import call_llm
+from backend.agents.generate import generate_files
 from backend.graph.state import PipelineState
+
+logger = logging.getLogger("backend.agents.nodes.database")
+
+DB_PATH = "lib/db.ts"
 
 
 async def database_node(state: PipelineState) -> dict:
-    """Generate database schema and data access files.
-
-    CORE-04: Database generates real schema code using real LLM.
-    """
-    request = state.get("request", "")
-    plan = state.get("plan")
-
-    prompt_path = Path(__file__).parent.parent.parent.parent / "prompts" / "database.txt"
-    system_prompt = prompt_path.read_text()
-
-    user_prompt = (
-        f"Generate database schema and data access files based on:\n\n"
-        f"Request: {request}\n\n"
-        f"Plan: {plan.model_dump_json() if plan else '{}'}\n\n"
-        "Return a JSON object with a 'files' field mapping file paths to their content:\n"
-        "Example: {\"files\": {\"prisma/schema.prisma\": \"...\", \"lib/db.ts\": \"...\"}}"
+    """CORE-04: Database sinh kiểu dữ liệu và dữ liệu mẫu theo kế hoạch."""
+    start = time.time()
+    plan = state["plan"]
+    new_files = await generate_files(
+        "database",
+        f"User request: {state.get('request', '')}\n\nPlan: {plan.model_dump_json()}\n\n"
+        f"Write {DB_PATH}.",
+        required=[DB_PATH],
     )
+    db = new_files[DB_PATH]
+    # Cho phép cả `import db` lẫn `import { db }`, hai kiểu mà AI hay viết lẫn.
+    if "export const db" in db and "export default" not in db:
+        db = db.rstrip() + "\n\nexport default db;\n"
 
-    result = await call_llm(
-        system_prompt, user_prompt, response_format={"type": "json_object"}
-    )
-
-    try:
-        data = json.loads(result)
-    except json.JSONDecodeError:
-        match = re.search(r"```json\s*(.*?)\s*```", result, re.DOTALL)
-        if match:
-            data = json.loads(match.group(1))
-        else:
-            raise ValueError(f"Failed to parse database response: {result[:200]}")
-
-    files: dict[str, str] = data.get("files", {})
-
+    logger.info("[DATABASE NODE] Completed in %.0fs", time.time() - start)
     return {
-        "files": {**state.get("files", {}), **files},
+        "files": {**state.get("files", {}), DB_PATH: db},
+        "plan": plan,
         "current_agent": "database",
-        "agent_status": {"database": "passed"},
+        "agent_status": {**state.get("agent_status", {}), "database": "passed"},
     }

@@ -32,3 +32,6 @@ runs/
 
 # Logs
 *.log
+
+# Local setup marker
+.template_ready
